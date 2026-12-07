@@ -95,7 +95,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@iconify/json": "2.2.554",
+    "@iconify/json": "2.2.565",
     "@iconify/tools": "5.0.14",
     "@iconify/utils": "3.1.7",
     "@tailwindcss/postcss": "4.3.5",
@@ -124,7 +124,7 @@
     "postcss-styled-syntax": "0.7.4",
     "prettier": "3.9.10",
     "stylelint": "18.0.0",
-    "stylelint-plugin-logical-css": "2.1.0",
+    "stylelint-plugin-logical-css": "2.1.1",
     "stylis": "4.4.0",
     "stylis-plugin-rtl": "2.1.1",
     "tailwindcss": "4.3.5",
