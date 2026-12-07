@@ -45,6 +45,23 @@ describe("resolveClientIp", () => {
   it("accepts a repeated header", () => {
     expect(resolveClientIp(["6.6.6.6", "203.0.113.7"], 1)).toBe("203.0.113.7")
   })
+
+  it("accepts IPv6 hops, normalized (brackets, zone, IPv4-mapped)", () => {
+    expect(resolveClientIp("2001:db8::1", 1)).toBe("2001:db8::1")
+    expect(resolveClientIp("[2001:db8::1]", 1)).toBe("2001:db8::1")
+    expect(resolveClientIp("fe80::1%eth0", 1)).toBe("fe80::1")
+    expect(resolveClientIp("::ffff:203.0.113.7", 1)).toBe("203.0.113.7")
+  })
+
+  it("refuses a winning hop that is not a bare IP: no attacker text reaches a row", () => {
+    // a client-supplied entry that ended up the winning hop (direct exposure,
+    // or a proxy that does not append) cannot be persisted as the source IP
+    expect(resolveClientIp("not-an-ip.example.com", 1)).toBeNull()
+    expect(resolveClientIp("203.0.113.7:8080", 1)).toBeNull()
+    expect(resolveClientIp("' OR 1=1 --", 1)).toBeNull()
+    expect(resolveClientIp("unknown", 1)).toBeNull()
+    expect(resolveClientIp("6.6.6.6, not-an-ip", 1)).toBeNull()
+  })
 })
 
 describe("forwardedForOf", () => {

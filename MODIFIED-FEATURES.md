@@ -115,6 +115,8 @@ keepalived/VIP 故障转移），配置文件已随包提供：
 修改  frontend/prisma/schema.prisma                   （+3 个字段）
 修改  frontend/src/lib/compliance/policies.ts         （字段映射、校验、getUserPasswordAgeStatus）
 修改  frontend/src/lib/auth/config.ts                 （登录时密码过期强制校验）
+修改  frontend/src/lib/net/clientIp.ts                （客户端 IP 解析增加 IP 格式校验，见第十节）
+修改  frontend/src/lib/net/clientIp.test.ts           （IP 校验测试同步）
 修改  frontend/src/app/api/v1/users/route.ts          （创建用户写 password_changed_at）
 修改  frontend/src/app/api/v1/users/[id]/route.ts     （重置/改密写时间戳；清密码同步清时间戳）
 修改  frontend/src/app/(dashboard)/settings/page.jsx  （注册密码策略标签页）
@@ -130,7 +132,7 @@ keepalived/VIP 故障转移），配置文件已随包提供：
 新增  features.patch / 本文件
 ```
 
-完整差异见包内 `features.patch`（22 个文件，可用 `git apply features.patch` 复现）。
+完整差异见包内 `features.patch`（24 个文件，可用 `git apply features.patch` 复现）。
 
 ## 七、许可证与合规提醒
 
@@ -184,3 +186,78 @@ lockfile 才能完全锁定依赖版本。
 **注意**：`release` / `bundle` 两个 job 仅在打 `v*` 标签时运行，且仍依赖 orchestrator
 等其它镜像构建；如你的 fork 没有配置 `ORCHESTRATOR_PAT`（访问私有 backend 仓库），
 这些 job 会失败，但不影响 `build-frontend` 的镜像构建与推送。
+
+## 十、渗透测试漏洞复核（2026-12，报告编号 CNPEN2026112300000001）
+
+第三方渗透测试报告针对线上部署的 **1.4.10** 实例列出四个未关闭漏洞。本包基于
+**1.5.0** 源码构建——四个漏洞在 1.5.0 上游均已落地针对性修复；本次逐一代码级复核
+确认，并对 VULN-004 追加一处防御性加固（本节为唯一新增代码改动）。
+
+### VULN-001 登出后旧会话令牌重放仍有效（登出未注销服务端会话）— 1.5.0 已修复
+
+- 撤销链路完整闭合：用户菜单退出（`UserDropdown.jsx` / `NavbarContent.jsx`）→
+  `federatedSignOut()` → NextAuth `POST /api/auth/signout` → `events.signOut`
+  （`frontend/src/lib/auth/config.ts` L954-977）→
+  `revokeSession(token.sid, token.id)`
+  （`frontend/src/lib/auth/sessions.ts` L169-175，`prisma.session.updateMany`
+  将 `revokedAt` 置位，行级作用域限定本人）。
+- 撤销后旧令牌的每个请求在 jwt 回调（config.ts L881-887）经 `evaluateSession`
+  判定 `revokedAt` 非 null → 抛 `Session not valid: revoked` → 401，与测试报告
+  实测的 `DELETE /api/v1/auth/sessions/{sid}` 行为一致——1.5.0 的登出事件在服务端
+  直接执行同一撤销，无需再走一次 HTTP 往返；该端点本身也存在
+  （`api/v1/auth/sessions/[sid]/route.ts`）。
+- 登录时 `token.sid = await createSession(...)`（config.ts L815-819）令牌-行绑定；
+  测试覆盖：有 sid → 撤销、无 sid → 跳过、撤销失败不阻塞登出
+  （`config.jwt.test.ts`）。
+- 另有双重护栏：空闲 12h / 绝对 7d 上限（`durations.ts`，
+  `SESSION_IDLE_TIMEOUT` / `SESSION_ABSOLUTE_TIMEOUT` 可覆盖）。
+
+### VULN-002 RRD 批量接口 body.paths 注入 PVE 任意 GET 端点越权读取 — 1.5.0 已修复
+
+- `canonicalRrdPath`（`frontend/src/lib/metrics/rrdPath.ts` L26-42）只接受
+  `/nodes/<node>`、`/nodes/<node>/{qemu|lxc}/<vmid>`、`/nodes/<node>/storage/<store>`
+  三种形态，路径段逐一校验后经 `encodeURIComponent` 重建 PVE URL——`..`、
+  `?x=`、任意其它 GET 端点一律丢弃（该文件注释即为此漏洞的修复记录）。
+- 批量与单条路由均为"白名单 + 逐路径 RBAC"：`resolveRrdScope` 映射 node.view /
+  vm.view 后按资源判权（`rrd/batch/route.ts` L68-84、`rrd/route.ts` L43-53），
+  再经 vDC `guardSessionGuest` 与 IaaS 租户闸（`denyIaasTenant`）。
+- 单元测试 `rrd/route.test.ts` 复核通过。
+
+### VULN-003 存储管理 API 缺少 RBAC 权限闸（只读可上传/删除并驱动 PVE 出站）— 1.5.0 已修复
+
+- 四个存储内容路由全部有权限闸（均按 storage 资源判权，issue #921）：
+  - `GET .../content`（列表）：`STORAGE_CONTENT`；
+  - `DELETE .../content/{volid}`（删除）：`STORAGE_DELETE`；
+  - `POST .../upload`（分块上传/收尾/取消三个 handler）：`STORAGE_UPLOAD`；
+  - `POST .../download-url`（驱动 PVE 节点出站取数）：`STORAGE_UPLOAD`，且 API
+    Token 场景限定 http/https 协议、vDC 租户一律拒绝节点出站取数。
+- 内置角色矩阵（`frontend/prisma/roleCatalogue.ts`）：Viewer / Tenant Viewer /
+  Operator / VM User / Tenant Operator 均不含 `storage.upload`、`storage.delete`
+  ——只读角色无法再上传、删除或驱动出站；仅 VM Admin / Tenant Admin /
+  Super/Provider Admin 持有。
+- API Token 路径统一经 `withPublicApiGuard` 做 scope 校验。
+
+### VULN-004 X-Forwarded-For 客户端可伪造污染会话与审计来源 IP — 1.5.0 已缓解 + 本次加固
+
+- 1.5.0 既有机制（`frontend/src/lib/net/clientIp.ts`）：可信代理解析——取 XFF
+  自右向左第 N 个（N = 安全策略 `login_trusted_proxies`，默认 1 = 自带 nginx）；
+  自带 nginx（`nginx/proxcenter-*.conf`）以 `$proxy_add_x_forwarded_for` 追加
+  `$remote_addr`，客户端伪造的条目只会落在链左侧、永不被采纳；N=0 完全不记录
+  IP；X-Real-IP 不读。所有消费点统一走该解析：会话行（config.ts `requestOrigin`
+  L108-117）、审计日志（`lib/audit/index.ts` L298）、API Token 审计、IP 锁定
+  （`loginLockout.ts`）、principal。
+- **本次加固**：`resolveClientIp` 增加严格 IP 格式校验（`node:net` 的
+  `isIPv4`/`isIPv6`，与 `loginLockout.ipThrottleKey` 同款归一化：去括号、去
+  IPv6 zone、IPv4-mapped 折叠）——获胜跳不是裸 IP（主机名、带端口、`unknown`、
+  垃圾载荷）一律返回 null，任何非 IP 文本从此不可能写入会话行、审计日志或节流键。
+- 新增/同步测试 `clientIp.test.ts`：IPv6 归一化 4 例 + 非 IP 拒绝 5 例；连同
+  会话撤销、会话行、审计令牌共 59 个用例通过。
+- **部署注意**：若 ProxCenter 前面还有自建负载均衡（而非自带 nginx），需在
+  设置 → 安全策略 →"可信反向代理数"填实际层数（如 HA 三节点经 HAProxy 为 2），
+  否则记录的将是代理 IP；直连暴露（绕过代理）时应设为 0。
+
+### 复核结论
+
+四个漏洞相对 1.4.10 在 1.5.0 均已闭合；本包在其上仅对 VULN-004 的
+`clientIp.ts` 做防御性收紧（+测试，2 个文件）。建议部署本 1.5.0 修改版镜像后，
+按上文"部署注意"核对可信反向代理设置，并安排渗透复测确认四个漏洞关闭。
