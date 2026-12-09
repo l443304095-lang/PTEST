@@ -135,6 +135,10 @@ keepalived/VIP 故障转移），配置文件已随包提供：
 修改  frontend/src/components/login/LoginSsoButton.jsx（启动中禁用 + 转圈）
 修改  frontend/src/lib/auth/oidcMetadata.ts           （discovery 过期先返回旧值 + 后台刷新，见第十一节）
 修改  frontend/src/lib/auth/oidcMetadata.test.ts      （+3 stale 行为用例）
+修改  frontend/src/lib/auth/cookies.ts                （新增 state/pkce/nonce 三个检查 cookie 的静态命名，见第十三节）
+修改  frontend/start.js                               （keepAliveTimeout 缺省 65s，见第十三节）
+新增  frontend/src/lib/auth/config.cookies.test.ts    （三个检查 cookie 名称钉住的断言，见第十三节）
+修改  frontend/src/lib/auth/config.lockout.test.ts    （prisma mock 补齐 securityPolicy，见第十三节）
 修改  frontend/src/app/(dashboard)/profile/page.jsx   （密码到期提醒横幅）
 修改  frontend/src/messages/{en,zh-CN,de,fr,es,ko}.json（6 语言文案）
 修改  .github/workflows/docker-publish.yml    （删除测试 job，build-frontend 直接构建）
@@ -147,7 +151,7 @@ keepalived/VIP 故障转移），配置文件已随包提供：
 新增  features.patch / 本文件
 ```
 
-完整差异见包内 `features.patch`（31 个文件，可用 `git apply features.patch` 复现）。
+完整差异见包内 `features.patch`（36 个文件，含本文档与修改清单，可用 `patch -p0 < features.patch` 复现）；逐项修改的位置与内容另见包内 `修改清单-MODIFICATIONS.md`。
 
 ## 七、许可证与合规提醒
 
@@ -408,9 +412,9 @@ git push
   原样全量输出，不损失诊断字段。
 - `frontend/src/views/Login.jsx`：① NextAuth 错误码友好化——`OAuthCallback`/`Callback`
   → `auth.oauthCallback`、`Configuration` → `auth.ssoConfiguration`、`AccessDenied` →
-  `auth.accessDenied`（未知码仍原文显示）；② **自动恢复**——带可恢复错误码回到登录页
-  时检查会话，若首次执行已建立会话则静默 `router.replace(callbackUrl)` 完成登录，
-  不再向用户展示一个"并未发生过的失败"。
+  `auth.accessDenied`（未知码仍原文显示）；② **自动恢复（含挂起防闪现）**——带可恢复错误码
+  回到登录页时**挂起错误条**（页面转圈）检查会话：已建立会话则静默 `router.replace(callbackUrl)`
+  完成登录，错误文案零闪现；无会话或检查 5 秒未返回才显示错误（getSession 卡死不永久转圈）。
 - i18n：`auth.oauthCallback` / `auth.ssoConfiguration` / `auth.accessDenied`（6 语言）。
 
 **测试**：`config.cookies.test.ts` 扩展为断言三个检查 cookie 的名称钉住（http 与

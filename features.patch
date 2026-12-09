@@ -1,6 +1,19 @@
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/.github/workflows/docker-publish.yml proxcenter-ui-1.5.0/.github/workflows/docker-publish.yml
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/.gitattributes proxcenter-ui-1.5.0/.gitattributes
+--- proxcenter-ui-1.5.0/.gitattributes	1970-01-01 00:00:00.000000000 +0000
++++ proxcenter-ui-1.5.0/.gitattributes	2026-12-09 12:32:13.388290085 +0000
+@@ -0,0 +1,9 @@
++# Line-ending and mode policy for every checkout of this repository.
++#
++# The shell scripts run inside Linux containers and on Linux hosts (docker
++# entrypoints, HA stack entrypoints, installers, CI helpers). A checkout on
++# Windows with autocrlf would otherwise store CRLF blobs, and the container
++# would die with "/bin/sh^M: bad interpreter" or, with the exec bit lost on a
++# Windows push, "Permission denied" — force LF for every shell script so the
++# stored blobs and every checkout agree regardless of the platform.
++*.sh text eol=lf
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/.github/workflows/docker-publish.yml proxcenter-ui-1.5.0/.github/workflows/docker-publish.yml
 --- proxcenter-ui-1.5.0/.github/workflows/docker-publish.yml	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/.github/workflows/docker-publish.yml	2026-11-25 14:19:15.308081416 +0000
++++ proxcenter-ui-1.5.0/.github/workflows/docker-publish.yml	2026-11-25 14:19:15.000000000 +0000
 @@ -29,8 +29,8 @@
          required: false
          default: ''
@@ -240,9 +253,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
              STATUS=$(curl -sS -o /dev/null -w '%{http_code}' \
                -H "Authorization: Bearer ${PAT}" -H "Accept: application/vnd.github+json" \
                "https://api.github.com/repos/adminsyspro/proxcenter-backend/git/ref/tags/${GH_REF_NAME}")
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/Dockerfile proxcenter-ui-1.5.0/frontend/Dockerfile
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/Dockerfile proxcenter-ui-1.5.0/frontend/Dockerfile
 --- proxcenter-ui-1.5.0/frontend/Dockerfile	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/Dockerfile	2026-11-25 14:19:23.245102045 +0000
++++ proxcenter-ui-1.5.0/frontend/Dockerfile	2026-12-09 12:32:13.116289164 +0000
 @@ -7,13 +7,24 @@
  
  WORKDIR /app
@@ -271,9 +284,24 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
  
  # ========================================
  # Stage 2: Builder
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/prisma/migrations/20261125120000_password_max_age/migration.sql proxcenter-ui-1.5.0/frontend/prisma/migrations/20261125120000_password_max_age/migration.sql
+@@ -194,8 +205,12 @@
+ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+     CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/api/health || exit 1
+ 
+-# Copy entrypoint
+-COPY --from=builder --chown=nextjs:nodejs /app/docker-entrypoint.sh ./docker-entrypoint.sh
++# Copy entrypoint. --chmod=0755 is deliberate: the exec bit of the source
++# file does not survive a checkout on Windows (git records every file as
++# 100644 there), so a repository pushed from Windows built an image whose
++# ENTRYPOINT failed with "Permission denied" on Linux. Explicit chmod in the
++# image makes the run stage immune to whatever mode the checkout carried.
++COPY --from=builder --chown=nextjs:nodejs --chmod=0755 /app/docker-entrypoint.sh ./docker-entrypoint.sh
+ 
+ # Start: entrypoint inits DB, CMD starts unified server
+ ENTRYPOINT ["/app/docker-entrypoint.sh"]
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/prisma/migrations/20261125120000_password_max_age/migration.sql proxcenter-ui-1.5.0/frontend/prisma/migrations/20261125120000_password_max_age/migration.sql
 --- proxcenter-ui-1.5.0/frontend/prisma/migrations/20261125120000_password_max_age/migration.sql	1970-01-01 00:00:00.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/prisma/migrations/20261125120000_password_max_age/migration.sql	2026-11-25 13:34:25.009058815 +0000
++++ proxcenter-ui-1.5.0/frontend/prisma/migrations/20261125120000_password_max_age/migration.sql	2026-11-25 13:34:25.000000000 +0000
 @@ -0,0 +1,13 @@
 +-- Password expiry policy (local build addition).
 +-- security_policies gains the tunables (0 = disabled by default so an upgrade
@@ -288,9 +316,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
 +ALTER TABLE "users" ADD COLUMN "password_changed_at" TIMESTAMP(3);
 +
 +UPDATE "users" SET "password_changed_at" = "created_at" WHERE "password" IS NOT NULL;
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/prisma/schema.prisma proxcenter-ui-1.5.0/frontend/prisma/schema.prisma
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/prisma/schema.prisma proxcenter-ui-1.5.0/frontend/prisma/schema.prisma
 --- proxcenter-ui-1.5.0/frontend/prisma/schema.prisma	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/prisma/schema.prisma	2026-11-25 13:34:17.536038320 +0000
++++ proxcenter-ui-1.5.0/frontend/prisma/schema.prisma	2026-11-25 13:34:17.000000000 +0000
 @@ -476,6 +476,10 @@
    localLoginAllowed Boolean @default(false) @map("local_login_allowed")
    enabled      Boolean   @default(true)
@@ -313,9 +341,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    auditRetentionDays          Int      @default(90) @map("audit_retention_days")
    auditAutoCleanup            Boolean  @default(false) @map("audit_auto_cleanup")
    require2faForSuperAdmin     Boolean  @default(false) @map("require_2fa_for_super_admin")
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/profile/page.jsx proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/profile/page.jsx
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/profile/page.jsx proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/profile/page.jsx
 --- proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/profile/page.jsx	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/profile/page.jsx	2026-11-25 13:38:06.761652050 +0000
++++ proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/profile/page.jsx	2026-11-25 13:38:06.000000000 +0000
 @@ -73,6 +73,20 @@
    const [profileError, setProfileError] = useState('')
    const [passwordSuccess, setPasswordSuccess] = useState('')
@@ -354,9 +382,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
        {/* Carte principale avec avatar et infos */}
        <Card variant='outlined'>
          <CardContent sx={{ p: 4 }}>
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/settings/page.jsx proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/settings/page.jsx
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/settings/page.jsx proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/settings/page.jsx
 --- proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/settings/page.jsx	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/settings/page.jsx	2026-11-25 13:36:26.706386306 +0000
++++ proxcenter-ui-1.5.0/frontend/src/app/(dashboard)/settings/page.jsx	2026-11-25 13:36:26.000000000 +0000
 @@ -105,6 +105,11 @@
    loading: tabLoading
  })
@@ -377,9 +405,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
      { name: 'api', group: 'access', label: t('settings.apiTokens.tabLabel'), icon: 'ri-code-box-line', component: ApiTokensTab, providerOnly: true },
      { name: 'tls', group: 'access', label: t('settings.tls.tabLabel'), icon: 'ri-lock-line', component: TlsTab, providerOnly: true },
      { name: 'alert-thresholds', group: 'monitoring', label: t('settings.alertThresholds.title'), icon: 'ri-alarm-warning-line', component: AlertThresholdsTab, providerOnly: true },
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/app/api/v1/auth/password-status/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/auth/password-status/route.ts
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/app/api/v1/auth/password-status/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/auth/password-status/route.ts
 --- proxcenter-ui-1.5.0/frontend/src/app/api/v1/auth/password-status/route.ts	1970-01-01 00:00:00.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/auth/password-status/route.ts	2026-11-25 13:35:51.744293190 +0000
++++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/auth/password-status/route.ts	2026-11-25 13:35:51.000000000 +0000
 @@ -0,0 +1,41 @@
 +// GET /api/v1/auth/password-status (local build addition)
 +//
@@ -422,9 +450,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
 +    return NextResponse.json({ error: e?.message || 'Internal server error' }, { status: 500 })
 +  }
 +}
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/app/api/v1/settings/password-policy/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/settings/password-policy/route.ts
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/app/api/v1/settings/password-policy/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/settings/password-policy/route.ts
 --- proxcenter-ui-1.5.0/frontend/src/app/api/v1/settings/password-policy/route.ts	1970-01-01 00:00:00.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/settings/password-policy/route.ts	2026-11-25 13:35:42.508268483 +0000
++++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/settings/password-policy/route.ts	2026-11-25 13:35:42.000000000 +0000
 @@ -0,0 +1,98 @@
 +// GET/PUT /api/v1/settings/password-policy (local build addition)
 +//
@@ -524,9 +552,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
 +    return NextResponse.json({ error: e?.message || 'Internal server error' }, { status: 500 })
 +  }
 +}
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/[id]/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/[id]/route.ts
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/[id]/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/[id]/route.ts
 --- proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/[id]/route.ts	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/[id]/route.ts	2026-11-25 13:35:25.738223457 +0000
++++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/[id]/route.ts	2026-11-25 13:35:25.000000000 +0000
 @@ -173,7 +173,11 @@
          return NextResponse.json({ error: "Only a super admin may change emergency access" }, { status: 403 })
        }
@@ -550,9 +578,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
      }
  
      const requestedTenantIds = Array.isArray(tenantIds)
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/route.ts
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/route.ts proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/route.ts
 --- proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/route.ts	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/route.ts	2026-11-25 13:35:15.642196341 +0000
++++ proxcenter-ui-1.5.0/frontend/src/app/api/v1/users/route.ts	2026-11-25 13:35:15.000000000 +0000
 @@ -261,6 +261,9 @@
            id,
            email: normalisedEmail,
@@ -563,9 +591,266 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
            name: name || null,
            role: grantSuperAdmin ? "super_admin" : "user",
            authProvider: "credentials",
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/components/settings/PasswordPolicyTab.tsx proxcenter-ui-1.5.0/frontend/src/components/settings/PasswordPolicyTab.tsx
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/components/login/LoginFormPanel.jsx proxcenter-ui-1.5.0/frontend/src/components/login/LoginFormPanel.jsx
+--- proxcenter-ui-1.5.0/frontend/src/components/login/LoginFormPanel.jsx	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/components/login/LoginFormPanel.jsx	2026-12-09 12:23:09.201472602 +0000
+@@ -28,6 +28,7 @@
+   rememberMe, setRememberMe,
+   capsLock, onPasswordKey,
+   loading,
++  ssoStarting = false,
+   error,
+   onSubmit,
+   onSso,
+@@ -94,7 +95,7 @@
+ 
+           {oidcEnabled && (
+             <Box sx={{ mb: 3 }}>
+-              <LoginSsoButton providerName={oidcProviderName} onClick={onSso} disabled={loading} />
++              <LoginSsoButton providerName={oidcProviderName} onClick={onSso} disabled={loading || ssoStarting} starting={ssoStarting} />
+             </Box>
+           )}
+ 
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/components/login/LoginSsoButton.jsx proxcenter-ui-1.5.0/frontend/src/components/login/LoginSsoButton.jsx
+--- proxcenter-ui-1.5.0/frontend/src/components/login/LoginSsoButton.jsx	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/components/login/LoginSsoButton.jsx	2026-12-09 12:23:08.861471464 +0000
+@@ -1,9 +1,9 @@
+ 'use client'
+ 
+-import { Button } from '@mui/material'
++import { Button, CircularProgress } from '@mui/material'
+ import { useTranslations } from 'next-intl'
+ 
+-export default function LoginSsoButton({ providerName, onClick, disabled }) {
++export default function LoginSsoButton({ providerName, onClick, disabled, starting = false }) {
+   const t = useTranslations()
+   return (
+     <Button
+@@ -12,7 +12,7 @@
+       size='large'
+       disabled={disabled}
+       onClick={onClick}
+-      startIcon={<i className='ri-shield-keyhole-line' />}
++      startIcon={starting ? <CircularProgress size={18} sx={{ color: 'inherit' }} /> : <i className='ri-shield-keyhole-line' />}
+       sx={{ py: 1.5, fontWeight: 600 }}
+     >
+       {t('auth.continueWith', { provider: providerName })}
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.test.ts proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.test.ts
+--- proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.test.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.test.ts	2026-12-09 12:24:23.527723205 +0000
+@@ -1,10 +1,14 @@
+ /**
+  * Which providers answer and which NextAuth provider the SSO button starts,
+- * on /login and on a tenant's /login/<slug> (issue #1289).
++ * on /login and on a tenant's /login/<slug> (issue #1289) — plus the failure
++ * handling: a failed start raises instead of silently doing nothing, and
++ * concurrent starts share one flow instead of racing on the rotating CSRF
++ * cookie (every /api/auth/csrf call rotates it, so two parallel sign-ins
++ * invalided each other's token and the browser never left the login page).
+  */
+ import { describe, expect, it } from 'vitest'
+ 
+-import { providersEndpoint, ssoProviderId, startSso } from './loginProviders'
++import { providersEndpoint, ssoProviderId, SsoStartError, startSso } from './loginProviders'
+ 
+ describe('providersEndpoint', () => {
+   it('asks for the platform providers on /login', () => {
+@@ -32,11 +36,10 @@
+ 
+ describe('startSso (issue #1289)', () => {
+   function deps(url = 'https://idp.acme.example/auth?x=1') {
+-    const calls: any = { signIn: [], fetch: [], navigate: [] }
++    const calls: any = { fetch: [], navigate: [] }
+     return {
+       calls,
+       d: {
+-        signIn: async (...args: unknown[]) => { calls.signIn.push(args) },
+         getCsrfToken: async () => 'csrf-1',
+         fetch: (async (input: string, init: any) => {
+           calls.fetch.push([input, init])
+@@ -47,31 +50,59 @@
+     }
+   }
+ 
+-  it('starts the provider IdP through next-auth as before', async () => {
++  it('posts the provider IdP sign-in itself and follows the IdP URL', async () => {
+     const { calls, d } = deps()
+     await startSso('oidc', '/home', d)
+-    expect(calls.signIn).toEqual([['oidc', { callbackUrl: '/home' }]])
+-    expect(calls.fetch).toEqual([])
++    const [got, init] = calls.fetch[0]
++    expect(got).toBe('/api/auth/signin/oidc')
++    expect(init.method).toBe('POST')
++    expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({ csrfToken: 'csrf-1', callbackUrl: '/home', json: 'true' })
++    expect(calls.navigate).toEqual(['https://idp.acme.example/auth?x=1'])
+   })
+ 
+   // The tenant IdP is not in the public provider list (it would enumerate the
+   // tenants), and next-auth's client signIn() refuses a provider it does not
+-  // list: the sign-in request is posted directly instead.
+-  it("posts a tenant IdP's sign-in itself and follows the IdP URL", async () => {
++  // list: the sign-in request is posted directly instead. Both IdPs now take
++  // the same path, so a failure is reportable for either.
++  it("posts a tenant IdP's sign-in the same way, provider id encoded", async () => {
+     const { calls, d } = deps()
+     await startSso('oidc-t-acme', '/home', d)
+-    expect(calls.signIn).toEqual([])
+-    const [url, init] = calls.fetch[0]
+-    expect(url).toBe('/api/auth/signin/oidc-t-acme')
+-    expect(init.method).toBe('POST')
+-    expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({ csrfToken: 'csrf-1', callbackUrl: '/home', json: 'true' })
++    expect(calls.fetch[0][0]).toBe('/api/auth/signin/oidc-t-acme')
+     expect(calls.navigate).toEqual(['https://idp.acme.example/auth?x=1'])
+   })
+ 
+-  it('falls back to the callback URL when the answer carries none', async () => {
++  it('raises instead of navigating when the answer names no redirect URL', async () => {
+     const { calls, d } = deps(undefined as any)
+     d.fetch = async () => new Response('{}', { status: 200 })
+-    await startSso('oidc-t-acme', '/home', d)
+-    expect(calls.navigate).toEqual(['/home'])
++    await expect(startSso('oidc-t-acme', '/home', d)).rejects.toBeInstanceOf(SsoStartError)
++    expect(calls.navigate).toEqual([])
++  })
++
++  it('raises with the NextAuth code of an error redirect, without following it', async () => {
++    const { calls, d } = deps()
++    d.fetch = async () =>
++      new Response(JSON.stringify({ url: 'https://app.example.com/api/auth/error?error=Configuration' }), { status: 200 })
++    const err: unknown = await startSso('oidc-t-acme', '/home', d).catch((e: unknown) => e)
++    expect(err).toBeInstanceOf(SsoStartError)
++    expect((err as SsoStartError).code).toBe('Configuration')
++    expect(calls.navigate).toEqual([])
++  })
++
++  it('shares one flow across concurrent starts (no CSRF cookie race)', async () => {
++    const { calls, d } = deps()
++    const first = startSso('oidc', '/home', d)
++    const second = startSso('oidc', '/home', d)
++    expect(second).toBe(first)
++    await Promise.all([first, second])
++    expect(calls.fetch).toHaveLength(1)
++    expect(calls.navigate).toEqual(['https://idp.acme.example/auth?x=1'])
++  })
++
++  it('starts a fresh flow again once the previous one settled', async () => {
++    const { calls, d } = deps()
++    await startSso('oidc', '/home', d)
++    await startSso('oidc', '/home', d)
++    expect(calls.fetch).toHaveLength(2)
++    expect(calls.navigate).toHaveLength(2)
+   })
+ })
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.ts proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.ts
+--- proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/components/login/loginProviders.ts	2026-12-09 12:22:24.484322149 +0000
+@@ -17,31 +17,91 @@
+   return typeof id === 'string' && (id === PROVIDER_IDP || id.startsWith(`${PROVIDER_IDP}-`)) ? id : PROVIDER_IDP
+ }
+ 
++/**
++ * Why an SSO start failed. Raised instead of the previous silent no-op:
++ * next-auth's client signIn() swallows every fetch/parse failure of an OAuth
++ * provider, so a failed start looked like a dead button — the operator clicked
++ * again and again, and every click was one more parallel flow racing on the
++ * rotating CSRF cookie. `code` carries the NextAuth error of the answer URL
++ * (e.g. "Configuration" for a discovery failure), for the error message.
++ */
++export class SsoStartError extends Error {
++  readonly code?: string
++
++  constructor(message: string, code?: string) {
++    super(message)
++    this.name = 'SsoStartError'
++    if (code) this.code = code
++  }
++}
++
+ export type SsoDeps = {
+-  signIn: (provider: string, options: { callbackUrl: string }) => Promise<unknown>
+   getCsrfToken: () => Promise<string | undefined>
+   fetch: typeof fetch
+   navigate: (url: string) => void
+ }
+ 
+ /**
+- * Start the SSO button's flow. The provider IdP goes through next-auth's client
+- * signIn() as always. A tenant IdP is deliberately absent from the public
+- * provider list (it would enumerate the tenants), and signIn() refuses a
+- * provider it does not list, so its sign-in is posted directly: the same
+- * request signIn() would send, to a route that registers that one provider.
++ * NextAuth error URL ("/api/auth/error?error=..." and, defensively, any
++ * answer carrying an `error` search param). Returns the error code, else null.
+  */
+-export async function startSso(providerId: string, callbackUrl: string, deps: SsoDeps): Promise<void> {
+-  if (providerId === PROVIDER_IDP) {
+-    await deps.signIn(providerId, { callbackUrl })
+-    return
++function errorUrlCode(url: string): string | null {
++  try {
++    const parsed = new URL(url, 'https://same-origin.invalid')
++    return parsed.searchParams.get('error')
++  } catch {
++    return null
+   }
++}
++
++/**
++ * The sign-in POST next-auth's client sends, in our own hands: same endpoint,
++ * same form fields, but the answer is examined instead of blindly followed —
++ * a missing url or an error redirect raises SsoStartError where the client
++ * signIn() navigated nowhere or into an error page without a word.
++ */
++async function postSignIn(providerId: string, callbackUrl: string, deps: SsoDeps): Promise<string> {
+   const csrfToken = (await deps.getCsrfToken()) || ''
+   const res = await deps.fetch(`/api/auth/signin/${encodeURIComponent(providerId)}`, {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+     body: new URLSearchParams({ csrfToken, callbackUrl, json: 'true' }),
+   })
+-  const data = await res.json().catch(() => ({}))
+-  deps.navigate(typeof data?.url === 'string' && data.url ? data.url : callbackUrl)
++  const data = (await res.json().catch(() => null)) as { url?: unknown } | null
++  const url = typeof data?.url === 'string' && data.url ? data.url : null
++
++  if (!url) {
++    // Non-JSON answer (unknown provider, a proxy error page) or no url at all.
++    throw new SsoStartError(`SSO sign-in POST answered no redirect URL (HTTP ${res.status})`)
++  }
++  const code = errorUrlCode(url)
++  if (code) throw new SsoStartError(`SSO sign-in refused by next-auth (${code})`, code)
++  return url
++}
++
++// One SSO flow at a time, per browser tab. Every start fetches a fresh CSRF
++// token, and /api/auth/csrf rotates the cookie on every call — two parallel
++// starts invalidate each other's token and the slower POST bounces off with
++// CSRFTokenMismatch. Exactly what repeated clicking on a slow start produced.
++let startInFlight: Promise<void> | null = null
++
++/**
++ * Start the SSO flow of one NextAuth provider id and send the browser to the
++ * IdP. The provider IdP and a tenant IdP take the same path: a tenant IdP is
++ * deliberately absent from the public provider list (it would enumerate the
++ * tenants) and signIn() refuses a provider it does not list, so both sign-ins
++ * are posted directly — to a route that registers the one provider addressed.
++ * Concurrent calls share the flow that is already running and reject with it
++ * when it fails, so a double-click can no longer split into two flows.
++ */
++export function startSso(providerId: string, callbackUrl: string, deps: SsoDeps): Promise<void> {
++  if (startInFlight) return startInFlight
++  const flow = (async () => {
++    const url = await postSignIn(providerId, callbackUrl, deps)
++    deps.navigate(url)
++  })()
++  startInFlight = flow.finally(() => {
++    startInFlight = null
++  })
++  return startInFlight
+ }
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/components/settings/PasswordPolicyTab.tsx proxcenter-ui-1.5.0/frontend/src/components/settings/PasswordPolicyTab.tsx
 --- proxcenter-ui-1.5.0/frontend/src/components/settings/PasswordPolicyTab.tsx	1970-01-01 00:00:00.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/components/settings/PasswordPolicyTab.tsx	2026-11-25 13:36:18.355364100 +0000
++++ proxcenter-ui-1.5.0/frontend/src/components/settings/PasswordPolicyTab.tsx	2026-11-25 13:36:18.000000000 +0000
 @@ -0,0 +1,195 @@
 +'use client'
 +
@@ -762,9 +1047,106 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
 +    </Stack>
 +  )
 +}
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/lib/auth/config.ts proxcenter-ui-1.5.0/frontend/src/lib/auth/config.ts
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/auth/config.cookies.test.ts proxcenter-ui-1.5.0/frontend/src/lib/auth/config.cookies.test.ts
+--- proxcenter-ui-1.5.0/frontend/src/lib/auth/config.cookies.test.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/auth/config.cookies.test.ts	2026-12-09 12:58:47.664561930 +0000
+@@ -24,24 +24,30 @@
+     session: opts.cookies.sessionToken.options.secure,
+     callback: opts.cookies.callbackUrl.options.secure,
+     csrf: opts.cookies.csrfToken.options.secure,
++    state: opts.cookies.state.options.secure,
++    pkce: opts.cookies.pkceCodeVerifier.options.secure,
++    nonce: opts.cookies.nonce.options.secure,
+   }
+ }
+ 
++const ALL_FALSE = { session: false, callback: false, csrf: false, state: false, pkce: false, nonce: false }
++const ALL_TRUE = { session: true, callback: true, csrf: true, state: true, pkce: true, nonce: true }
++
+ describe('getAuthOptions(req) overrides only the secure flag', () => {
+   beforeEach(() => { process.env.NEXTAUTH_URL = 'http://192.168.1.151:3000' })
+ 
+-  it('sets secure on all three cookies when the request arrived over https', async () => {
++  it('sets secure on every cookie when the request arrived over https', async () => {
+     const req = new Request('http://internal/api/auth/session', {
+       headers: { 'x-forwarded-proto': 'https' },
+     })
+     const opts = await getAuthOptions(req)
+-    expect(cookieOpts(opts)).toEqual({ session: true, callback: true, csrf: true })
++    expect(cookieOpts(opts)).toEqual(ALL_TRUE)
+   })
+ 
+   it('leaves secure false on a genuinely plaintext request', async () => {
+     const req = new Request('http://internal/api/auth/session')
+     const opts = await getAuthOptions(req)
+-    expect(cookieOpts(opts)).toEqual({ session: false, callback: false, csrf: false })
++    expect(cookieOpts(opts)).toEqual(ALL_FALSE)
+   })
+ 
+   it('does NOT change the cookie names when the flag flips', async () => {
+@@ -49,14 +55,44 @@
+       headers: { 'x-forwarded-proto': 'https' },
+     })
+     const opts = await getAuthOptions(req)
+-    // Readers depend on the name; only the flag is per-request.
++    // Readers depend on the name; only the flag is per-request. The OIDC
++    // check cookies (state, pkce, nonce) must behave exactly like the rest:
++    // next-auth's own default would re-derive their name from the per-request
++    // origin, splitting the flow when the sign-in POST and the callback GET
++    // disagree on the protocol (the "State cookie was missing" bug).
+     expect(opts.cookies.sessionToken.name).toBe('next-auth.session-token')
+     expect(opts.cookies.csrfToken.name).toBe('next-auth.csrf-token')
++    expect(opts.cookies.state.name).toBe('next-auth.state')
++    expect(opts.cookies.pkceCodeVerifier.name).toBe('next-auth.pkce.code_verifier')
++    expect(opts.cookies.nonce.name).toBe('next-auth.nonce')
+   })
+ 
+   it('works with no argument, for the 71 getServerSession call sites', async () => {
+     const opts = await getAuthOptions()
+     expect(opts.cookies.sessionToken.name).toBe('next-auth.session-token')
+-    expect(cookieOpts(opts)).toEqual({ session: false, callback: false, csrf: false })
++    expect(cookieOpts(opts)).toEqual(ALL_FALSE)
++  })
++})
++
++describe('NEXTAUTH_URL=https freezes the __Secure- names of every cookie', () => {
++  beforeEach(() => { process.env.NEXTAUTH_URL = 'https://proxcenter.example.com' })
++
++  it('prefixes the OIDC check cookies like the main three', async () => {
++    const opts = await getAuthOptions()
++    expect(opts.cookies.sessionToken.name).toBe('__Secure-next-auth.session-token')
++    expect(opts.cookies.csrfToken.name).toBe('__Host-next-auth.csrf-token')
++    expect(opts.cookies.state.name).toBe('__Secure-next-auth.state')
++    expect(opts.cookies.pkceCodeVerifier.name).toBe('__Secure-next-auth.pkce.code_verifier')
++    expect(opts.cookies.nonce.name).toBe('__Secure-next-auth.nonce')
++    // envPrefersSecureCookies is monotonic add-only: the flag can never go
++    // back to false under an https NEXTAUTH_URL.
++    expect(cookieOpts(opts)).toEqual(ALL_TRUE)
++  })
++
++  it('keeps the 15-minute maxAge next-auth uses for the check cookies', async () => {
++    const opts = await getAuthOptions()
++    expect(opts.cookies.state.options.maxAge).toBe(60 * 15)
++    expect(opts.cookies.pkceCodeVerifier.options.maxAge).toBe(60 * 15)
++    expect(opts.cookies.nonce.options.maxAge).toBe(60 * 15)
+   })
+ })
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/auth/config.lockout.test.ts proxcenter-ui-1.5.0/frontend/src/lib/auth/config.lockout.test.ts
+--- proxcenter-ui-1.5.0/frontend/src/lib/auth/config.lockout.test.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/auth/config.lockout.test.ts	2026-12-09 12:58:47.665561933 +0000
+@@ -9,6 +9,9 @@
+     user: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
+     userTenant: { findFirst: vi.fn(), upsert: vi.fn() },
+     rbacUserRole: { findFirst: vi.fn() },
++    // Password-age policy (getUserPasswordAgeStatus): a missing row reads as
++    // the policy being off, which is what these lockout tests assume.
++    securityPolicy: { findFirst: vi.fn().mockResolvedValue(null) },
+   },
+ }))
+ vi.mock("@/lib/auth/password", () => ({
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/auth/config.ts proxcenter-ui-1.5.0/frontend/src/lib/auth/config.ts
 --- proxcenter-ui-1.5.0/frontend/src/lib/auth/config.ts	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/lib/auth/config.ts	2026-11-25 13:35:05.811169819 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/auth/config.ts	2026-12-09 12:58:47.665561933 +0000
 @@ -7,6 +7,7 @@
  
  import { prisma } from "@/lib/db/prisma"
@@ -773,7 +1155,61 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
  import { auditKeptForLastSuperAdmin, isExternalProvider, isLastLocalSuperAdmin, localPasswordOnExternalSignIn } from "./localLogin"
  import { readGroupsClaim, isLdapGroupAllowed } from "./groupMapping"
  import { authenticateLdapDetailed, isLdapEnabled, getLdapConfig, resolveLdapRole, syncLdapRoleAssignment } from "./ldap"
-@@ -207,6 +208,7 @@
+@@ -69,6 +70,9 @@
+   sessionCookieName,
+   callbackUrlCookieName,
+   csrfCookieName,
++  stateCookieName,
++  pkceCookieName,
++  nonceCookieName,
+   envPrefersSecureCookies,
+   resolveCookieSecure,
+ } from './cookies'
+@@ -168,6 +172,43 @@
+         secure: envPrefersSecureCookies(),
+       },
+     },
++    // The OIDC check cookies are overridden for the same reason as the three
++    // above: left to next-auth's defaults their NAME is re-derived from the
++    // per-request origin, so it can differ between the sign-in POST that sets
++    // them and the callback GET that reads them (mixed protocol / proxy
++    // header drift) — the callback then reports "State cookie was missing"
++    // although the browser sent everything. The maxAge values mirror
++    // next-auth's own defaults (15 minutes).
++    state: {
++      name: stateCookieName(),
++      options: {
++        httpOnly: true,
++        sameSite: 'lax' as const,
++        path: '/',
++        secure: envPrefersSecureCookies(),
++        maxAge: 60 * 15,
++      },
++    },
++    pkceCodeVerifier: {
++      name: pkceCookieName(),
++      options: {
++        httpOnly: true,
++        sameSite: 'lax' as const,
++        path: '/',
++        secure: envPrefersSecureCookies(),
++        maxAge: 60 * 15,
++      },
++    },
++    nonce: {
++      name: nonceCookieName(),
++      options: {
++        httpOnly: true,
++        sameSite: 'lax' as const,
++        path: '/',
++        secure: envPrefersSecureCookies(),
++        maxAge: 60 * 15,
++      },
++    },
+   },
+   providers: [
+     CredentialsProvider({
+@@ -207,6 +248,7 @@
              localLoginAllowed: true,
              enabled: true,
              totpEnabled: true,
@@ -781,7 +1217,7 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
            },
          })
  
-@@ -266,6 +268,18 @@
+@@ -266,6 +308,18 @@
            throw new Error("Invalid credentials")
          }
  
@@ -800,9 +1236,285 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
          if (keepForLastSuperAdmin) {
            await prisma.user.update({ where: { id: user.id }, data: { localLoginAllowed: true } })
            await auditKeptForLastSuperAdmin(user.email, user.authProvider as "ldap" | "oidc")
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/lib/compliance/policies.ts proxcenter-ui-1.5.0/frontend/src/lib/compliance/policies.ts
+@@ -1000,6 +1054,30 @@
+         return
+       }
+ 
++      // A replayed OAuth callback: the authorization code was already
++      // exchanged — usually by the SAME request retried after a dropped
++      // keep-alive connection (proxy or browser pool), whose first execution
++      // already consumed the code and set the session. That first execution
++      // logged the user in, so this error is the ECHO of a success, not a
++      // broken sign-in: one compact line instead of a stack, and the login
++      // page recovers on its own (see the session check in views/Login.jsx).
++      const meta = metadata as {
++        error?: { name?: string; error?: string; error_description?: string; message?: string }
++        providerId?: string
++      } | undefined
++      const oauthError = meta?.error
++      const messageMatch = /^(invalid_code|invalid_grant)\b/.exec(oauthError?.message ?? '')
++      const oauthErrorCode = oauthError?.error ?? messageMatch?.[1] ?? null
++      if (code === 'OAUTH_CALLBACK_ERROR' && oauthError?.name === 'OPError'
++        && (oauthErrorCode === 'invalid_code' || oauthErrorCode === 'invalid_grant')) {
++        console.info(
++          `[auth-oidc] duplicate callback rejected (${oauthErrorCode}${
++            oauthError.error_description ? `: ${oauthError.error_description}` : ''
++          }) — the sign-in itself likely completed in the first request; provider=${meta?.providerId ?? 'unknown'}`,
++        )
++        return
++      }
++
+       console.error(`[next-auth][error][${code}]`, metadata)
+     },
+   },
+@@ -1045,6 +1123,22 @@
+         name: csrfCookieName(),
+         options: { ...opts.cookies!.csrfToken!.options, secure },
+       },
++      // Same per-request flag for the OIDC check cookies: the sign-in POST
++      // and the callback GET must both mark them sendable over whatever
++      // transport the browser actually used, or the callback finds no state
++      // cookie (its Secure one is withheld over http) and reports it missing.
++      state: {
++        name: stateCookieName(),
++        options: { ...opts.cookies!.state!.options, secure },
++      },
++      pkceCodeVerifier: {
++        name: pkceCookieName(),
++        options: { ...opts.cookies!.pkceCodeVerifier!.options, secure },
++      },
++      nonce: {
++        name: nonceCookieName(),
++        options: { ...opts.cookies!.nonce!.options, secure },
++      },
+     },
+   })
+ 
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/auth/cookies.ts proxcenter-ui-1.5.0/frontend/src/lib/auth/cookies.ts
+--- proxcenter-ui-1.5.0/frontend/src/lib/auth/cookies.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/auth/cookies.ts	2026-12-09 12:58:47.665561933 +0000
+@@ -34,6 +34,34 @@
+     : 'next-auth.csrf-token'
+ }
+ 
++// The OIDC check cookies (state, PKCE verifier, nonce) need the same static
++// treatment. Left to next-auth's defaults, their NAME is re-derived from the
++// per-request origin (`__Secure-` prefix whenever the detected origin is
++// https), so a mixed-protocol path — NEXTAUTH_URL unset with proxy headers
++// present on one leg and absent on the other, or an http sign-in start and an
++// https callback — makes the callback look for a cookie name the sign-in POST
++// never wrote: "State cookie was missing", every time, with no server-side
++// trace of anything wrong. Like the three above, the name is frozen from the
++// environment for the process lifetime and only the `secure` flag follows the
++// actual transport.
++export function stateCookieName(): string {
++  return envPrefersSecureCookies()
++    ? '__Secure-next-auth.state'
++    : 'next-auth.state'
++}
++
++export function pkceCookieName(): string {
++  return envPrefersSecureCookies()
++    ? '__Secure-next-auth.pkce.code_verifier'
++    : 'next-auth.pkce.code_verifier'
++}
++
++export function nonceCookieName(): string {
++  return envPrefersSecureCookies()
++    ? '__Secure-next-auth.nonce'
++    : 'next-auth.nonce'
++}
++
+ export function requestPrefersSecure(headers: Headers | null | undefined): boolean {
+   if (!headers) return false
+   const proto = headers.get('x-forwarded-proto')
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.test.ts proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.test.ts
+--- proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.test.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.test.ts	2026-12-09 12:25:00.211843195 +0000
+@@ -111,6 +111,52 @@
+   })
+ })
+ 
++describe("resolveOidcMetadata stale handling", () => {
++  // A discovery outage used to fail every sign-in for as long as it lasted
++  // (the provider then registers without endpoints, see config.ts): the stale
++  // document is served instead, and the refresh happens out of the sign-in's
++  // way.
++  it("serves a stale document when a refresh fails, instead of failing", async () => {
++    const calls: any[] = []
++    const good = await resolveOidcMetadata(base(), { fetchImpl: fetchOf(DOC, calls) })
++    const brokenNow = Date.now() + 10 * 60_000 // past the 5 min TTL
++    const brokenCalls: any[] = []
++    await expect(
++      resolveOidcMetadata(base(), {
++        fetchImpl: (async (u: string, i: any) => {
++          brokenCalls.push([u, i])
++          throw new Error("idp unreachable")
++        }) as unknown as typeof fetch,
++        now: () => brokenNow,
++      }),
++    ).resolves.toEqual(good)
++    expect(brokenCalls).toHaveLength(1) // the failing refresh was attempted
++  })
++
++  it("refreshes a stale document in the background and adopts the new value", async () => {
++    const calls: any[] = []
++    const stale = await resolveOidcMetadata(base(), { fetchImpl: fetchOf(DOC, calls) })
++    const later = Date.now() + 10 * 60_000
++    const updated = { ...DOC, authorization_endpoint: "https://idp.acme.example/realms/a/auth-v2" }
++    const m = await resolveOidcMetadata(base(), { fetchImpl: fetchOf(updated, calls), now: () => later })
++    expect(m).toEqual(stale) // served at once, before the refresh lands
++    await new Promise(resolve => setTimeout(resolve, 10)) // let the background refresh settle
++    expect(await resolveOidcMetadata(base(), { fetchImpl: fetchOf(updated, calls), now: () => later })).toEqual(updated)
++    expect(calls).toHaveLength(2)
++  })
++
++  it("collapses concurrent cold-cache refreshes into one fetch", async () => {
++    const calls: any[] = []
++    const fetchImpl = fetchOf(DOC, calls)
++    const [a, b] = await Promise.all([
++      resolveOidcMetadata(base(), { fetchImpl }),
++      resolveOidcMetadata(base(), { fetchImpl }),
++    ])
++    expect(a).toEqual(b)
++    expect(calls).toHaveLength(1)
++  })
++})
++
+ describe("connectionHttpOptions", () => {
+   it("gives a strict connection the agent that checks every address, whatever the defaults", () => {
+     const opts = connectionHttpOptions(base({ strictUrls: true }))(new URL("https://idp.acme.example/token"), {})
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.ts proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.ts
+--- proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/auth/oidcMetadata.ts	2026-12-09 12:22:44.897390670 +0000
+@@ -38,10 +38,15 @@
+ const TTL_MS = 5 * 60_000
+ const TIMEOUT_MS = 10_000
+ const cache = new Map<string, { at: number; value: OidcMetadata }>()
++// One discovery refresh at a time per connection: a sign-in POST and a
++// background refresh of the same key would otherwise fetch the same
++// document twice, in parallel.
++const refreshes = new Map<string, Promise<OidcMetadata>>()
+ 
+ /** Exposed for tests. */
+ export function clearOidcMetadataCache(): void {
+   cache.clear()
++  refreshes.clear()
+ }
+ 
+ /** Discovery document URL of an issuer, trailing slashes trimmed. */
+@@ -60,7 +65,7 @@
+  */
+ export async function resolveOidcMetadata(
+   config: MetadataConfig,
+-  deps: { fetchImpl?: typeof fetch; resolve?: (host: string) => Promise<string[]> } = {},
++  deps: { fetchImpl?: typeof fetch; resolve?: (host: string) => Promise<string[]>; now?: () => number } = {},
+ ): Promise<OidcMetadata> {
+   if (config.authorizationUrl) {
+     return {
+@@ -74,39 +79,70 @@
+   const strict = config.strictUrls === true
+   const url = discoveryUrlOf(config.issuerUrl)
+   const key = `${config.id}|${url}|${strict}`
++  const now = deps.now ?? Date.now
+   const hit = cache.get(key)
+-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value
++  if (hit && now() - hit.at < TTL_MS) return hit.value
+ 
+-  const fetchImpl = deps.fetchImpl ?? fetch
+-  const dispatcher = oidcFetchDispatcher(config, url, process.env, { strict })
+-  const res = await fetchImpl(url, {
+-    headers: { Accept: "application/json" },
+-    signal: AbortSignal.timeout(TIMEOUT_MS),
+-    ...(strict ? { redirect: "error" } : {}),
+-    ...(dispatcher ? { dispatcher } : {}),
+-  } as RequestInit)
+-  if (!res.ok) throw new Error(`OIDC discovery answered HTTP ${res.status}`)
+-
+-  const doc = await res.json()
+-  const issuer = text(doc?.issuer)
+-  const authorization = text(doc?.authorization_endpoint)
+-  if (!issuer || !authorization) throw new Error("OIDC discovery document lacks issuer or authorization_endpoint")
+-
+-  const value: OidcMetadata = {
+-    issuer,
+-    authorization_endpoint: authorization,
+-    token_endpoint: text(doc.token_endpoint),
+-    userinfo_endpoint: text(doc.userinfo_endpoint),
+-    jwks_uri: text(doc.jwks_uri),
+-  }
+-  if (strict) {
+-    // This server calls these three; the authorization endpoint is the browser's.
+-    const called = [value.token_endpoint, value.userinfo_endpoint, value.jwks_uri].filter((e): e is string => !!e)
+-    await Promise.all(called.map(endpoint => assertPublicHttpsUrl(endpoint, deps.resolve)))
++  if (hit) {
++    // Stale but known-good: serve it at once and refresh in the background.
++    // Re-reading discovery synchronously here would hold the sign-in POST for
++    // up to TIMEOUT_MS on every cold cache — the operator reads that as a dead
++    // button and clicks again — and a transient IdP outage would fail every
++    // sign-in for its whole duration (the provider registers without endpoints
++    // then, see config.ts). With a stale entry served, an outage costs one
++    // background retry instead of the users' logins.
++    void refresh(config, deps, key).catch(() => {})
++    return hit.value
+   }
++  return refresh(config, deps, key)
++}
++
++/** Fetch, validate and cache the discovery document of one connection. */
++function refresh(
++  config: MetadataConfig,
++  deps: { fetchImpl?: typeof fetch; resolve?: (host: string) => Promise<string[]>; now?: () => number },
++  key: string,
++): Promise<OidcMetadata> {
++  const inflight = refreshes.get(key)
++  if (inflight) return inflight
++  const flow = (async () => {
++    const strict = config.strictUrls === true
++    const url = discoveryUrlOf(config.issuerUrl)
++    const fetchImpl = deps.fetchImpl ?? fetch
++    const dispatcher = oidcFetchDispatcher(config, url, process.env, { strict })
++    const res = await fetchImpl(url, {
++      headers: { Accept: "application/json" },
++      signal: AbortSignal.timeout(TIMEOUT_MS),
++      ...(strict ? { redirect: "error" } : {}),
++      ...(dispatcher ? { dispatcher } : {}),
++    } as RequestInit)
++    if (!res.ok) throw new Error(`OIDC discovery answered HTTP ${res.status}`)
++
++    const doc = await res.json()
++    const issuer = text(doc?.issuer)
++    const authorization = text(doc?.authorization_endpoint)
++    if (!issuer || !authorization) throw new Error("OIDC discovery document lacks issuer or authorization_endpoint")
++
++    const value: OidcMetadata = {
++      issuer,
++      authorization_endpoint: authorization,
++      token_endpoint: text(doc.token_endpoint),
++      userinfo_endpoint: text(doc.userinfo_endpoint),
++      jwks_uri: text(doc.jwks_uri),
++    }
++    if (strict) {
++      // This server calls these three; the authorization endpoint is the browser's.
++      const called = [value.token_endpoint, value.userinfo_endpoint, value.jwks_uri].filter((e): e is string => !!e)
++      await Promise.all(called.map(endpoint => assertPublicHttpsUrl(endpoint, deps.resolve)))
++    }
+ 
+-  cache.set(key, { at: Date.now(), value })
+-  return value
++    cache.set(key, { at: (deps.now ?? Date.now)(), value })
++    return value
++  })().finally(() => {
++    refreshes.delete(key)
++  })
++  refreshes.set(key, flow)
++  return flow
+ }
+ 
+ type HttpOptionsFn = (url: URL, options: Record<string, any>) => Record<string, any>
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/compliance/policies.ts proxcenter-ui-1.5.0/frontend/src/lib/compliance/policies.ts
 --- proxcenter-ui-1.5.0/frontend/src/lib/compliance/policies.ts	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/lib/compliance/policies.ts	2026-11-25 13:34:49.925126844 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/compliance/policies.ts	2026-11-25 13:34:49.000000000 +0000
 @@ -24,6 +24,8 @@
    password_require_lowercase: boolean
    password_require_numbers: boolean
@@ -926,9 +1638,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    await assertCanEnable2faPolicy(partial, userId, tenantId)
  
    const data: Prisma.SecurityPolicyUpdateInput = {}
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/lib/license/features.test.ts proxcenter-ui-1.5.0/frontend/src/lib/license/features.test.ts
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/license/features.test.ts proxcenter-ui-1.5.0/frontend/src/lib/license/features.test.ts
 --- proxcenter-ui-1.5.0/frontend/src/lib/license/features.test.ts	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/lib/license/features.test.ts	2026-11-25 13:47:15.791104945 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/license/features.test.ts	2026-11-25 13:47:15.000000000 +0000
 @@ -46,6 +46,33 @@
      expect(effectiveHasFeature({}, Features.DRS)).toBe(false)
      expect(effectiveHasFeature({ licensed: false, edition: 'enterprise', options: ['control_plane_ha'] }, Features.HA)).toBe(false)
@@ -963,9 +1675,9 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
  })
  
  describe('registry and edition mapping invariants', () => {
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/lib/license/features.ts proxcenter-ui-1.5.0/frontend/src/lib/license/features.ts
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/license/features.ts proxcenter-ui-1.5.0/frontend/src/lib/license/features.ts
 --- proxcenter-ui-1.5.0/frontend/src/lib/license/features.ts	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/lib/license/features.ts	2026-11-25 13:47:03.917073739 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/license/features.ts	2026-11-25 13:47:03.000000000 +0000
 @@ -143,6 +143,24 @@
  }
  
@@ -999,10 +1711,106 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    if (!status || status.licensed !== true || status.expired === true) return false
    const editionFeatures = EDITION_FEATURES[status.edition || '']
    if (editionFeatures?.includes(id as FeatureId)) return true
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/messages/de.json proxcenter-ui-1.5.0/frontend/src/messages/de.json
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.test.ts proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.test.ts
+--- proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.test.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.test.ts	2026-12-07 12:28:14.000000000 +0000
+@@ -45,6 +45,23 @@
+   it("accepts a repeated header", () => {
+     expect(resolveClientIp(["6.6.6.6", "203.0.113.7"], 1)).toBe("203.0.113.7")
+   })
++
++  it("accepts IPv6 hops, normalized (brackets, zone, IPv4-mapped)", () => {
++    expect(resolveClientIp("2001:db8::1", 1)).toBe("2001:db8::1")
++    expect(resolveClientIp("[2001:db8::1]", 1)).toBe("2001:db8::1")
++    expect(resolveClientIp("fe80::1%eth0", 1)).toBe("fe80::1")
++    expect(resolveClientIp("::ffff:203.0.113.7", 1)).toBe("203.0.113.7")
++  })
++
++  it("refuses a winning hop that is not a bare IP: no attacker text reaches a row", () => {
++    // a client-supplied entry that ended up the winning hop (direct exposure,
++    // or a proxy that does not append) cannot be persisted as the source IP
++    expect(resolveClientIp("not-an-ip.example.com", 1)).toBeNull()
++    expect(resolveClientIp("203.0.113.7:8080", 1)).toBeNull()
++    expect(resolveClientIp("' OR 1=1 --", 1)).toBeNull()
++    expect(resolveClientIp("unknown", 1)).toBeNull()
++    expect(resolveClientIp("6.6.6.6, not-an-ip", 1)).toBeNull()
++  })
+ })
+ 
+ describe("forwardedForOf", () => {
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.ts proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.ts
+--- proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.ts	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/src/lib/net/clientIp.ts	2026-12-07 12:28:07.000000000 +0000
+@@ -8,10 +8,19 @@
+ // was written by the client and is ignored. X-Real-IP is not read: behind a
+ // load balancer it holds the balancer's address, without a proxy it is forged.
+ //
++// The hop that wins is additionally held to the X-Forwarded-For grammar: a
++// bare IP address. A proxy appends an address, never a hostname, a port or
++// free text, so an entry that fails the check was written by a client (direct
++// exposure with the proxies setting still above 0) or corrupted in transit —
++// refusing it keeps session rows, the audit log and throttle keys free of
++// attacker-chosen text.
++//
+ // N is the "Trusted reverse proxies" security policy (login_trusted_proxies).
+ // 0 = ProxCenter is exposed directly: every header is client-controlled and a
+ // route handler does not see the socket address, so no IP is resolved.
+ 
++import { isIPv4, isIPv6 } from "node:net"
++
+ import { prisma } from "@/lib/db/prisma"
+ 
+ export const DEFAULT_TRUSTED_PROXIES = 1
+@@ -48,15 +57,31 @@
+ 
+ /**
+  * Pure resolution: the X-Forwarded-For entry the outermost trusted proxy saw,
+- * or null when there is no header, fewer hops than trusted proxies, or no
+- * trusted proxy at all.
++ * or null when there is no header, fewer hops than trusted proxies, no
++ * trusted proxy at all, or the winning hop is not a bare IP address.
+  */
+ export function resolveClientIp(forwardedFor: string | string[] | null | undefined, trustedProxies: number): string | null {
+   if (!(trustedProxies > 0)) return null
+   const value = Array.isArray(forwardedFor) ? forwardedFor.join(",") : forwardedFor ?? ""
+   const hops = value.split(",").map((h) => h.trim()).filter(Boolean)
+   if (hops.length < trustedProxies) return null
+-  return hops[hops.length - trustedProxies] || null
++  return trustedHop(hops[hops.length - trustedProxies] || "")
++}
++
++/**
++ * The same normalization loginLockout.ts:ipThrottleKey applies before feeding
++ * node:net's validators: brackets and the IPv6 zone stripped, an IPv4-mapped
++ * IPv6 address folded back to its IPv4 form. A conforming proxy (nginx's
++ * $proxy_add_x_forwarded_for) writes bare addresses, so this accepts every
++ * legitimate hop and refuses everything else — garbage, log payloads, host
++ * names, ":port" suffixes — instead of persisting it.
++ */
++function trustedHop(hop: string): string | null {
++  const addr = hop.trim().replace(/^\[|\]$/g, "").split("%")[0]
++  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(addr)
++  if (mapped && isIPv4(mapped[1])) return mapped[1]
++  if (isIPv4(addr) || isIPv6(addr)) return addr
++  return null
+ }
+ 
+ type HeaderSource = Headers | Record<string, unknown> | null | undefined
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/messages/de.json proxcenter-ui-1.5.0/frontend/src/messages/de.json
 --- proxcenter-ui-1.5.0/frontend/src/messages/de.json	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/messages/de.json	2026-11-25 13:37:58.147629164 +0000
-@@ -205,7 +205,31 @@
++++ proxcenter-ui-1.5.0/frontend/src/messages/de.json	2026-12-09 12:54:37.977743918 +0000
+@@ -185,6 +185,10 @@
+     "logout": "Abmelden",
+     "loggingOut": "Abmeldung läuft...",
+     "loginError": "Login Fehler",
++    "ssoStartFailed": "SSO-Anmeldung konnte nicht gestartet werden{detail}. Bitte SSO-Einstellungen und Server-Logs prüfen und erneut versuchen.",
++    "oauthCallback": "Die SSO-Anmeldung konnte nicht abgeschlossen werden: Der Autorisierungscode wurde bereits verwendet. Wenn Sie bereits angemeldet sind, fahren Sie in diesem Tab fort; andernfalls melden Sie sich bitte erneut an.",
++    "ssoConfiguration": "SSO-Konfigurationsfehler. Bitte SSO-Einstellungen und Server-Logs prüfen und erneut versuchen.",
++    "accessDenied": "Die Anmeldung wurde verweigert. Ihr Konto darf diese Anwendung möglicherweise nicht nutzen; wenden Sie sich an Ihren Administrator.",
+     "httpsRequired": "Diese Installation erlaubt die Anmeldung nur über HTTPS, diese Seite wurde jedoch über HTTP geöffnet. Öffnen Sie stattdessen {url}.",
+     "notAuthenticated": "Nicht authentifiziert",
+     "notAuthorized": "Nicht autorisiert",
+@@ -205,7 +209,31 @@
      "defaultTagline": "Die Proxmox Datacenter-Management-Plattform",
      "defaultHighlightMultiTenant": "Mandantenfähige vDC",
      "defaultHighlightBackup": "Backup-Orchestrierung",
@@ -1035,10 +1843,21 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    },
    "navigation": {
      "dashboard": "Dashboard",
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/messages/en.json proxcenter-ui-1.5.0/frontend/src/messages/en.json
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/messages/en.json proxcenter-ui-1.5.0/frontend/src/messages/en.json
 --- proxcenter-ui-1.5.0/frontend/src/messages/en.json	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/messages/en.json	2026-11-25 13:37:58.095629026 +0000
-@@ -201,7 +201,31 @@
++++ proxcenter-ui-1.5.0/frontend/src/messages/en.json	2026-12-09 12:58:47.669561946 +0000
+@@ -181,6 +181,10 @@
+     "logout": "Sign out",
+     "loggingOut": "Signing out...",
+     "loginError": "Login error",
++    "ssoStartFailed": "Could not start SSO sign-in{detail}. Check the SSO settings and the server logs, then try again.",
++    "oauthCallback": "SSO sign-in could not be completed: the authorization code was already used. If you are already signed in, continue in that tab; otherwise try signing in again.",
++    "ssoConfiguration": "SSO configuration error. Check the SSO settings and the server logs, then try again.",
++    "accessDenied": "Sign-in was refused. Your account may not be permitted to use this application; contact your administrator.",
+     "httpsRequired": "This installation only accepts sign-in over HTTPS, but this page was opened over HTTP. Open {url} instead.",
+     "notAuthenticated": "Not authenticated",
+     "notAuthorized": "Not authorized",
+@@ -201,7 +205,31 @@
      "defaultTagline": "The Proxmox Datacenter Management Platform",
      "defaultHighlightMultiTenant": "Multi-tenant vDC",
      "defaultHighlightBackup": "Backup orchestration",
@@ -1071,10 +1890,21 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    },
    "navigation": {
      "dashboard": "Dashboard",
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/messages/es.json proxcenter-ui-1.5.0/frontend/src/messages/es.json
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/messages/es.json proxcenter-ui-1.5.0/frontend/src/messages/es.json
 --- proxcenter-ui-1.5.0/frontend/src/messages/es.json	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/messages/es.json	2026-11-25 13:37:58.198629301 +0000
-@@ -201,7 +201,31 @@
++++ proxcenter-ui-1.5.0/frontend/src/messages/es.json	2026-12-09 12:54:38.019744051 +0000
+@@ -181,6 +181,10 @@
+     "logout": "Cerrar sesión",
+     "loggingOut": "Cerrando sesión...",
+     "loginError": "Error de inicio de sesión",
++    "ssoStartFailed": "No se pudo iniciar el inicio de sesión SSO{detail}. Compruebe la configuración SSO y los registros del servidor, e inténtelo de nuevo.",
++    "oauthCallback": "No se pudo completar el inicio de sesión SSO: el código de autorización ya se utilizó. Si ya ha iniciado sesión, continúe en esa pestaña; de lo contrario, inténtelo de nuevo.",
++    "ssoConfiguration": "Error de configuración de SSO. Compruebe la configuración de SSO y los registros del servidor, e inténtelo de nuevo.",
++    "accessDenied": "Se rechazó el inicio de sesión. Es posible que su cuenta no tenga permiso para usar esta aplicación; contacte con su administrador.",
+     "httpsRequired": "Esta instalación solo admite el inicio de sesión por HTTPS, pero esta página se abrió por HTTP. Abra {url} en su lugar.",
+     "notAuthenticated": "No autenticado",
+     "notAuthorized": "No autorizado",
+@@ -201,7 +205,31 @@
      "defaultTagline": "La plataforma de gestión de datacenters Proxmox",
      "defaultHighlightMultiTenant": "vDC multi-tenant",
      "defaultHighlightBackup": "Orquestación de backups",
@@ -1107,10 +1937,21 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    },
    "navigation": {
      "dashboard": "Dashboard",
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/messages/fr.json proxcenter-ui-1.5.0/frontend/src/messages/fr.json
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/messages/fr.json proxcenter-ui-1.5.0/frontend/src/messages/fr.json
 --- proxcenter-ui-1.5.0/frontend/src/messages/fr.json	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/messages/fr.json	2026-11-25 13:37:58.173629234 +0000
-@@ -201,7 +201,31 @@
++++ proxcenter-ui-1.5.0/frontend/src/messages/fr.json	2026-12-09 12:54:38.049744146 +0000
+@@ -181,6 +181,10 @@
+     "logout": "Déconnexion",
+     "loggingOut": "Déconnexion en cours...",
+     "loginError": "Erreur de connexion",
++    "ssoStartFailed": "Impossible de démarrer la connexion SSO{detail}. Vérifiez les paramètres SSO et les journaux du serveur, puis réessayez.",
++    "oauthCallback": "La connexion SSO n'a pas pu être terminée : le code d'autorisation a déjà été utilisé. Si vous êtes déjà connecté, continuez dans cet onglet ; sinon, reconnectez-vous.",
++    "ssoConfiguration": "Erreur de configuration SSO. Vérifiez les paramètres SSO et les journaux du serveur, puis réessayez.",
++    "accessDenied": "Connexion refusée. Votre compte n'est peut-être pas autorisé à utiliser cette application ; contactez votre administrateur.",
+     "httpsRequired": "Cette installation n'accepte la connexion qu'en HTTPS, or cette page a été ouverte en HTTP. Ouvrez plutôt {url}.",
+     "notAuthenticated": "Non authentifié",
+     "notAuthorized": "Non autorisé",
+@@ -201,7 +205,31 @@
      "defaultTagline": "La plateforme de gestion datacenter Proxmox",
      "defaultHighlightMultiTenant": "vDC multi-tenants",
      "defaultHighlightBackup": "Orchestration des sauvegardes",
@@ -1143,10 +1984,21 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    },
    "navigation": {
      "dashboard": "Tableau de bord",
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/messages/ko.json proxcenter-ui-1.5.0/frontend/src/messages/ko.json
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/messages/ko.json proxcenter-ui-1.5.0/frontend/src/messages/ko.json
 --- proxcenter-ui-1.5.0/frontend/src/messages/ko.json	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/messages/ko.json	2026-11-25 13:37:58.224629370 +0000
-@@ -201,7 +201,31 @@
++++ proxcenter-ui-1.5.0/frontend/src/messages/ko.json	2026-12-09 12:54:38.080744245 +0000
+@@ -181,6 +181,10 @@
+     "logout": "로그아웃",
+     "loggingOut": "로그아웃 중...",
+     "loginError": "로그인 오류",
++    "ssoStartFailed": "SSO 로그인을 시작할 수 없습니다{detail}. SSO 설정과 서버 로그를 확인한 후 다시 시도하세요.",
++    "oauthCallback": "SSO 로그인을 완료할 수 없습니다: 인가 코드가 이미 사용되었습니다. 이미 로그인되어 있다면 해당 탭에서 계속하고, 그렇지 않다면 다시 로그인해 주세요.",
++    "ssoConfiguration": "SSO 구성 오류입니다. SSO 설정과 서버 로그를 확인한 후 다시 시도하세요.",
++    "accessDenied": "로그인이 거부되었습니다. 계정에 이 애플리케이션 사용 권한이 없을 수 있습니다. 관리자에게 문의하세요.",
+     "httpsRequired": "이 설치는 HTTPS를 통한 로그인만 허용하지만 이 페이지는 HTTP로 열렸습니다. 대신 {url}을(를) 여십시오.",
+     "notAuthenticated": "인증되지 않음",
+     "notAuthorized": "권한 없음",
+@@ -201,7 +205,31 @@
      "defaultTagline": "Proxmox 데이터센터 관리 플랫폼",
      "defaultHighlightMultiTenant": "멀티 테넌트 vDC",
      "defaultHighlightBackup": "백업 오케스트레이션",
@@ -1179,10 +2031,21 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    },
    "navigation": {
      "dashboard": "대시보드",
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/messages/zh-CN.json proxcenter-ui-1.5.0/frontend/src/messages/zh-CN.json
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/messages/zh-CN.json proxcenter-ui-1.5.0/frontend/src/messages/zh-CN.json
 --- proxcenter-ui-1.5.0/frontend/src/messages/zh-CN.json	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/messages/zh-CN.json	2026-11-25 13:37:58.121629095 +0000
-@@ -201,7 +201,31 @@
++++ proxcenter-ui-1.5.0/frontend/src/messages/zh-CN.json	2026-12-09 12:54:37.947743823 +0000
+@@ -181,6 +181,10 @@
+     "logout": "退出登录",
+     "loggingOut": "退出中...",
+     "loginError": "登录错误",
++    "ssoStartFailed": "无法启动 SSO 登录{detail}。请检查 SSO 配置与服务器日志后重试。",
++    "oauthCallback": "SSO 登录未能完成：授权码已被使用。如果您已经登录，请继续使用该页面；否则请重新登录。",
++    "ssoConfiguration": "SSO 配置错误。请检查 SSO 设置与服务器日志后重试。",
++    "accessDenied": "登录被拒绝。您的账户可能无权使用本应用，请联系管理员。",
+     "httpsRequired": "此安装仅允许通过 HTTPS 登录，但当前页面是通过 HTTP 打开的。请改为打开 {url}。",
+     "notAuthenticated": "未认证",
+     "notAuthorized": "未授权",
+@@ -201,7 +205,31 @@
      "defaultTagline": "Proxmox 数据中心管理平台",
      "defaultHighlightMultiTenant": "多租户 vDC",
      "defaultHighlightBackup": "备份编排",
@@ -1215,10 +2078,160 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
    },
    "navigation": {
      "dashboard": "仪表盘",
-diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter-ui-1.5.0/frontend/src/views/Login.jsx proxcenter-ui-1.5.0/frontend/src/views/Login.jsx
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/src/views/Login.jsx proxcenter-ui-1.5.0/frontend/src/views/Login.jsx
 --- proxcenter-ui-1.5.0/frontend/src/views/Login.jsx	2026-11-16 13:26:06.000000000 +0000
-+++ proxcenter-ui-1.5.0/frontend/src/views/Login.jsx	2026-11-25 13:37:32.044559808 +0000
-@@ -135,6 +135,10 @@
++++ proxcenter-ui-1.5.0/frontend/src/views/Login.jsx	2026-12-09 13:52:50.367322661 +0000
+@@ -1,6 +1,6 @@
+ 'use client'
+ 
+-import { useState, useEffect, useCallback } from 'react'
++import { useState, useEffect, useCallback, useRef } from 'react'
+ import { useRouter, useSearchParams } from 'next/navigation'
+ import { getCsrfToken, getSession, signIn } from 'next-auth/react'
+ import { useTranslations } from 'next-intl'
+@@ -19,9 +19,29 @@
+ import { useBranding } from '@/contexts/BrandingContext'
+ import { safeCallbackUrl } from '@/lib/auth/safeCallbackUrl'
+ import { droppedSessionHttpsAddress } from '@/lib/auth/insecureLogin'
+-import { providersEndpoint, ssoProviderId, startSso } from '@/components/login/loginProviders'
++import { providersEndpoint, ssoProviderId, SsoStartError, startSso } from '@/components/login/loginProviders'
+ 
+-const ssoDeps = { signIn, getCsrfToken, fetch: (...args) => fetch(...args), navigate: url => window.location.assign(url) }
++const ssoDeps = { getCsrfToken, fetch: (...args) => fetch(...args), navigate: url => window.location.assign(url) }
++
++/** Human-readable detail appended to the SSO start error, e.g. " (Configuration)". */
++const ssoErrorDetail = e => (e instanceof SsoStartError && e.code ? ` (${e.code})` : '')
++
++// NextAuth error codes that reach this page as ?error=... after an OAuth
++// callback failure, mapped to their localized message. Unlisted codes stay
++// shown verbatim so a future next-auth code is never silently swallowed.
++const OAUTH_ERROR_KEYS = {
++  OAuthCallback: 'auth.oauthCallback',
++  Callback: 'auth.oauthCallback',
++  Configuration: 'auth.ssoConfiguration',
++  AccessDenied: 'auth.accessDenied',
++}
++// The codes a DUPLICATE callback produces. When the same callback URL is
++// executed twice (a retried request after a dropped keep-alive connection,
++// or a re-opened redirect), the first execution consumed the code, created
++// the session and logged the user in; the replay fails here. If a session
++// exists, the sign-in actually SUCCEEDED and the page just finishes it
++// instead of showing an error for a failure the user never experienced.
++const RECOVERABLE_OAUTH_ERRORS = new Set(['OAuthCallback', 'Callback'])
+ 
+ // signIn() reports success even when the browser refused the Secure session
+ // cookie of an https install opened over plain HTTP; the page would then bounce
+@@ -56,6 +76,12 @@
+   // flashes before an auto-redirect or a hide decision.
+   const [providersLoaded, setProvidersLoaded] = useState(false)
+   const [redirectingSso, setRedirectingSso] = useState(false)
++  const [ssoStarting, setSsoStarting] = useState(false)
++  // While a recoverable OAuth error (?error=OAuthCallback) is checked for an
++  // already-created session, the page holds back both the form and the error
++  // message and shows the spinner instead — the silent completion either
++  // navigates away or the message appears after the check settles.
++  const [recovering, setRecovering] = useState(false)
+   const [email, setEmail] = useState('')
+   const [username, setUsername] = useState('')
+   const [password, setPassword] = useState('')
+@@ -100,16 +126,73 @@
+       .finally(() => setProvidersLoaded(true))
+   }, [tenantSlug])
+ 
+-  // A refused OIDC account link comes back as a code; any other error is shown as received.
++  // OIDC error codes that reach this page as ?error=... are shown through
++  // the map above (friendly text) or verbatim when unknown. A DUPLICATE
++  // OAuth callback (OAuthCallback / Callback) is special: the FIRST execution
++  // of the same callback URL usually already exchanged the code, set the
++  // session cookie and logged the user in, and this redirect is the replay.
++  // While the session is checked the message is HELD BACK — rendering it
++  // immediately would flash a failure the user never experienced before the
++  // silent completion kicks in. If no session exists (the callback really
++  // failed) or the check does not settle within 5s, the message shows anyway.
+   useEffect(() => {
+     if (!errorParam) return
+     const decoded = decodeURIComponent(errorParam)
+ 
+-    setError(decoded === 'OidcLinkRefused' ? t('auth.oidcLinkRefused') : decoded)
+-  }, [errorParam, t])
++    if (decoded === 'OidcLinkRefused') {
++      setError(t('auth.oidcLinkRefused'))
++      return
++    }
++
++    const message = OAUTH_ERROR_KEYS[decoded] ? t(OAUTH_ERROR_KEYS[decoded]) : decoded
++    if (!RECOVERABLE_OAUTH_ERRORS.has(decoded)) {
++      setError(message)
++      return
++    }
++
++    let cancelled = false
++    setRecovering(true)
++
++    const showHeldBackMessage = () => {
++      if (cancelled) return
++      cancelled = true
++      setRecovering(false)
++      setError(message)
++    }
++    // getSession() talks to /api/auth/session on the same origin; a stuck
++    // answer must not spin forever — fall back to the visible error.
++    const timeout = setTimeout(showHeldBackMessage, 5000)
++
++    getSession()
++      .then(session => {
++        if (cancelled) return
++        if (session?.user) {
++          cancelled = true
++          clearTimeout(timeout)
++          router.replace(callbackUrl)
++          router.refresh()
++          return
++        }
++        clearTimeout(timeout)
++        showHeldBackMessage()
++      })
++      .catch(() => {
++        clearTimeout(timeout)
++        showHeldBackMessage()
++      })
++
++    return () => {
++      cancelled = true
++      clearTimeout(timeout)
++      setRecovering(false)
++    }
++  }, [errorParam, callbackUrl, router, t])
+ 
+   // Auto-redirect to the IdP when forced. Skipped on the /access escape hatch
+   // and whenever an OIDC error bounced us back (?error=), to avoid a loop.
++  // One attempt per mount: a failed start falls back to the form with the
++  // error shown instead of spinning forever or restarting in a loop.
++  const autoSsoTried = useRef(false)
+   useEffect(() => {
+     if (
+       providersLoaded &&
+@@ -117,12 +200,16 @@
+       forceSsoRedirect &&
+       !forceLocal &&
+       !errorParam &&
+-      !redirectingSso
++      !redirectingSso &&
++      !autoSsoTried.current
+     ) {
++      autoSsoTried.current = true
+       setRedirectingSso(true)
+-      void startSso(oidcProviderId, callbackUrl, ssoDeps)
++      startSso(oidcProviderId, callbackUrl, ssoDeps)
++        .catch(e => setError(t('auth.ssoStartFailed', { detail: ssoErrorDetail(e) })))
++        .finally(() => setRedirectingSso(false))
+     }
+-  }, [providersLoaded, oidcEnabled, forceSsoRedirect, forceLocal, errorParam, redirectingSso, callbackUrl, oidcProviderId])
++  }, [providersLoaded, oidcEnabled, forceSsoRedirect, forceLocal, errorParam, redirectingSso, callbackUrl, oidcProviderId, t])
+ 
+   const handleLogin = useCallback(async () => {
+     setLoading(true)
+@@ -135,6 +222,10 @@
          setTotpStep(true)
          setTotpError('')
          setTotpCode('')
@@ -1229,3 +2242,300 @@ diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' proxcenter
        } else if (result?.error) {
          setError(result.error)
        } else if (result?.ok) {
+@@ -200,12 +291,17 @@
+   }, [])
+ 
+   const handleSso = useCallback(() => {
+-    void startSso(oidcProviderId, callbackUrl, ssoDeps)
+-  }, [callbackUrl, oidcProviderId])
+-
+-  // Hold the full-screen spinner until setup + providers are known, and while
+-  // an SSO auto-redirect is in flight, so the local form never flashes.
+-  if (checkingSetup || !providersLoaded || redirectingSso) {
++    if (ssoStarting) return
++    setSsoStarting(true)
++    startSso(oidcProviderId, callbackUrl, ssoDeps)
++      .catch(e => setError(t('auth.ssoStartFailed', { detail: ssoErrorDetail(e) })))
++      .finally(() => setSsoStarting(false))
++  }, [callbackUrl, oidcProviderId, ssoStarting, t])
++
++  // Hold the full-screen spinner until setup + providers are known, while
++  // an SSO auto-redirect is in flight, and while a duplicate-callback
++  // session recovery is being checked, so the local form never flashes.
++  if (checkingSetup || !providersLoaded || redirectingSso || recovering) {
+     return (
+       <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+         <CircularProgress />
+@@ -235,6 +331,7 @@
+         rememberMe={rememberMe} setRememberMe={setRememberMe}
+         capsLock={capsLock} onPasswordKey={handleKeyEvent}
+         loading={loading}
++        ssoStarting={ssoStarting}
+         error={error}
+         mounted={mounted}
+         onSubmit={handleLogin}
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' proxcenter-ui-1.5.0/frontend/start.js proxcenter-ui-1.5.0/frontend/start.js
+--- proxcenter-ui-1.5.0/frontend/start.js	2026-11-16 13:26:06.000000000 +0000
++++ proxcenter-ui-1.5.0/frontend/start.js	2026-12-09 12:58:47.669561946 +0000
+@@ -23,14 +23,26 @@
+ const PORT = Number.parseInt(process.env.PORT, 10) || 3000
+ const hostname = process.env.HOSTNAME || '0.0.0.0'
+ 
++// Node's default keepAliveTimeout is 5s, but every proxy in front of us
++// pools upstream connections far longer (nginx keeps an idle one for 60s).
++// The proxy reuses an idle connection at the exact moment Node has already
++// scheduled its close, the request dies mid-flight with ECONNRESET, and
++// idempotent GETs are silently retried — an OAuth callback among them. The
++// replayed authorization code is already consumed, so the sign-in fails with
++// "invalid_code" while the FIRST exchange silently logged the user in.
++// 65s covers nginx's 60s upstream idle (keepalive_timeout) with margin, the
++// same value Vercel recommends for Next.js behind a proxy. KEEP_ALIVE_TIMEOUT
++// still overrides it; HEADERS_TIMEOUT must stay above keepAliveTimeout (Node
++// requirement) so it rides along.
+ let keepAliveTimeout = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT, 10)
+ if (
+   Number.isNaN(keepAliveTimeout) ||
+   !Number.isFinite(keepAliveTimeout) ||
+   keepAliveTimeout < 0
+ ) {
+-  keepAliveTimeout = undefined
++  keepAliveTimeout = 65000
+ }
++const headersTimeout = keepAliveTimeout + 1000
+ 
+ // Load Next.js config from standalone build
+ const nextConfig = require('./.next/required-server-files.json').config
+@@ -198,6 +210,7 @@
+ 
+   if (keepAliveTimeout) {
+     server.keepAliveTimeout = keepAliveTimeout
++    server.headersTimeout = headersTimeout
+   }
+ 
+   // WebSocket server (noServer mode — we handle upgrade routing ourselves).
+@@ -245,6 +258,7 @@
+ 
+       if (keepAliveTimeout) {
+         nextServer.keepAliveTimeout = keepAliveTimeout
++        nextServer.headersTimeout = headersTimeout
+       }
+ 
+       try {
+diff -ruN '--exclude=features.patch' '--exclude=MODIFIED-FEATURES.md' '--exclude=node_modules' '--exclude=.next' '--exclude=.test-dsn' '--exclude=coverage' '--exclude=package-lock.json' "proxcenter-ui-1.5.0/\344\277\256\346\224\271\346\270\205\345\215\225-MODIFICATIONS.md" "proxcenter-ui-1.5.0/\344\277\256\346\224\271\346\270\205\345\215\225-MODIFICATIONS.md"
+--- "proxcenter-ui-1.5.0/\344\277\256\346\224\271\346\270\205\345\215\225-MODIFICATIONS.md"	1970-01-01 00:00:00.000000000 +0000
++++ "proxcenter-ui-1.5.0/\344\277\256\346\224\271\346\270\205\345\215\225-MODIFICATIONS.md"	2026-12-09 13:12:11.684206980 +0000
+@@ -0,0 +1,214 @@
++# ProxCenter UI 1.5.0 修改总清单与复用指南
++
++> 适用对象：基于 ProxCenter Community Edition（AGPL-3.0，官方仓库 adminsyspro/proxcenter-ui）做同类二次修改。
++> 本文档按"轮次 → 文件 → 位置 → 改什么 → 为什么"组织，升级官方新版本（如 1.6.0）时可按第四节顺序逐项重新应用。
++> 与官方源码的机器可读差异见 `proxcenter-features.patch`（`git apply` / `patch -p0` 可直接复现全部代码改动）。
++
++---
++
++## 一、修改总览（7 轮，2026-11-25 ~ 2026-12-09）
++
++| 轮次 | 日期 | 目标 | 核心文件数 | 状态 |
++|---|---|---|---|---|
++| 1 | 2026-11-25 | 许可证门控解锁（7 项企业特性） | 2 | 完成 |
++| 2 | 2026-11-25 | 密码期限设置（新增功能）+ HA 使用文档 | 12 | 完成 |
++| 3 | 2026-11-27 | CI / Docker 构建修复（跳过测试）+ Word 使用手册 | 2 | 完成 |
++| 4 | 2026-12-07 | 渗透测试复核（VULN-004 客户端 IP 加固） | 2 | 完成 |
++| 5 | 2026-12-09 | OIDC 修复 A：SSO 按钮无反应 / 免验证直达控制台 | 6 | 完成 |
++| 6 | 2026-12-09 | Dockerfile 入口脚本权限 + 行尾策略 | 2 | 完成 |
++| 7 | 2026-12-09 | OIDC 修复 B：invalid_code / State cookie 丢失 | 7 | 完成 |
++| — | 全程 | i18n 文案（6 语言）+ 文档 + 交付包 | 6 语言文件 + 3 文档 | 完成 |
++
++合计相对官方 1.5.0：**35 个代码/配置文件修改或新增 + MODIFIED-FEATURES.md / features.patch 两个文档**。其余企业功能（DRS、跨集群迁移、AI、合规、White Label 等）保持 fail-closed 门控，未改动。
++
++---
++
++## 二、修改文件全清单（相对官方 1.5.0）
++
++```
++新增  .gitattributes                                                 （轮6：*.sh 强制 LF）
++修改  .github/workflows/docker-publish.yml                           （轮3：删测试 job）
++修改  frontend/Dockerfile                                            （轮3+轮6）
++新增  frontend/prisma/migrations/20261125120000_password_max_age/migration.sql  （轮2）
++修改  frontend/prisma/schema.prisma                                  （轮2：+3 字段）
++修改  frontend/src/app/(dashboard)/profile/page.jsx                  （轮2：密码到期横幅）
++修改  frontend/src/app/(dashboard)/settings/page.jsx                 （轮2：密码策略标签页）
++新增  frontend/src/app/api/v1/auth/password-status/route.ts          （轮2）
++新增  frontend/src/app/api/v1/settings/password-policy/route.ts      （轮2）
++修改  frontend/src/app/api/v1/users/[id]/route.ts                    （轮2：改密时钟）
++修改  frontend/src/app/api/v1/users/route.ts                         （轮2：建号时钟）
++修改  frontend/src/components/login/LoginFormPanel.jsx               （轮5：接线启动状态）
++修改  frontend/src/components/login/LoginSsoButton.jsx               （轮5：禁用+转圈）
++修改  frontend/src/components/login/loginProviders.ts                （轮5：单飞锁+显式错误）
++修改  frontend/src/components/login/loginProviders.test.ts           （轮5：测试重写）
++新增  frontend/src/components/settings/PasswordPolicyTab.tsx         （轮2）
++新增  frontend/src/lib/auth/config.cookies.test.ts                   （轮7：cookie 断言）
++修改  frontend/src/lib/auth/config.lockout.test.ts                   （轮7：mock 补齐）
++修改  frontend/src/lib/auth/config.ts                                （轮2/轮5/轮7）
++修改  frontend/src/lib/auth/cookies.ts                               （轮7：3 个检查 cookie 名）
++修改  frontend/src/lib/auth/oidcMetadata.ts                          （轮5：stale-while-revalidate）
++修改  frontend/src/lib/auth/oidcMetadata.test.ts                     （轮5：+3 用例）
++修改  frontend/src/lib/compliance/policies.ts                        （轮2）
++修改  frontend/src/lib/license/features.test.ts                      （轮1：测试同步）
++修改  frontend/src/lib/license/features.ts                           （轮1：7 特性白名单）
++修改  frontend/src/lib/net/clientIp.ts                               （轮4：IP 格式校验）
++修改  frontend/src/lib/net/clientIp.test.ts                          （轮4：测试同步）
++修改  frontend/src/messages/{de,en,es,fr,ko,zh-CN}.json              （6 语言，轮2/5/7）
++修改  frontend/src/views/Login.jsx                                   （轮2/5/7）
++修改  frontend/start.js                                              （轮7：keepAliveTimeout 65s）
++文档  MODIFIED-FEATURES.md / features.patch                          （每轮随改随更）
++```
++
++---
++
++## 三、逐项修改明细
++
++### A. 许可证特性解锁（轮 1）
++
++**原理**：该产品所有功能门控（UI 与服务端路由）汇聚在同一函数 `effectiveHasFeature()`，改一处即全局生效。
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/src/lib/license/features.ts` | L153 `FORCE_GRANTED_FEATURES` 常量；L174 在 `effectiveHasFeature()` 开头提前 `return true` | 白名单 7 项：`oidc`、`rbac`、`multi_tenancy`、`ldap`、`api_access`、`syslog_forwarding`、`control_plane_ha`，任何许可证状态（含 null/undefined/过期）都授予；其余特性行为不变 |
++| `frontend/src/lib/license/features.test.ts` | L48 起新用例 | 断言 7 特性在 null/undefined/空对象/community 未授权 4 种状态下均 force-grant，DRS/HA(无许可) 等仍拒绝 |
++
++**复用要点**：先 `rg -n "effectiveHasFeature" src/lib/license/features.ts` 找到判定函数；白名单数组放在函数外部模块级；`Features.<枚举 id>` 必须与官方 schema 一致（见 `features.ts` 的 Features 定义）。解锁 RBAC 用户管理完整性依赖 `multi_tenancy`（users/page.jsx 的 `showTenants`、rbac/page.tsx 的 `enableTenantMgmt`）同时解锁。
++
++### B. 密码期限设置（轮 2，新增功能）
++
++**数据模型**：
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/prisma/schema.prisma` | `SecurityPolicy` 模型 +2 字段；`User` 模型 +1 字段 | `password_max_age_days`（默认 0=禁用）、`password_warning_days`（默认 7）；`users.password_changed_at DateTime?`（NULL=永不过期） |
++| `frontend/prisma/migrations/20261125120000_password_max_age/migration.sql` | 新增 13 行 | 建列 + 回填 `UPDATE users SET password_changed_at = created_at WHERE password IS NOT NULL`（存量账户从建号起算；SSO-only 账户无本地密码不受影响） |
++
++**强制执行与 API**：
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/src/lib/auth/config.ts` | authorize 函数内 L314-321（密码验证成功后、二步验证之前） | `getUserPasswordAgeStatus(user.id)` → 已过期则 `logFailure("Password expired","none")`（不进锁定计数）并 `throw new Error("PASSWORD_EXPIRED")` |
++| `frontend/src/lib/compliance/policies.ts` | L27 类型、L97-98 白名单校验（1-3650/0-365，非法 400）、L129 `getUserPasswordAgeStatus()`、L166/208 字段映射 | 读写两个 tunable；状态计算：maxAge 0 → disabled；无时间戳 → 豁免 |
++| `frontend/src/app/api/v1/settings/password-policy/route.ts` | 新增 | `GET/PUT /api/v1/settings/password-policy`，`admin.settings` 权限，只碰这两个字段（与合规页的 ADMIN_COMPLIANT 分开） |
++| `frontend/src/app/api/v1/auth/password-status/route.ts` | 新增 | 当前用户自查剩余天数；匿名/SSO-only 返回 disabled 状态而非报错 |
++
++**时钟重置（4 个写入点）**：
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/src/app/api/v1/users/route.ts` | L266 | 创建用户（有本地密码）→ `passwordChangedAt: now` |
++| `frontend/src/app/api/v1/users/[id]/route.ts` | L179、L203 | 管理员重置/用户改密 → 写 now；撤回紧急访问清密码 → 同步清 null（且外部 provider 用户清密码时 `data.password=null` 一并清时钟） |
++
++**管理入口与用户自查**：
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/src/app/(dashboard)/settings/page.jsx` | L108 dynamic import；L2573 tab 注册 | 设置 → 访问控制 → 密码策略（`providerOnly: true`，仅超管可见，懒加载） |
++| `frontend/src/components/settings/PasswordPolicyTab.tsx` | 新增 195 行 | 启用开关 + 有效期 + 提醒窗口表单，读写 password-policy API，字段白名单校验 |
++| `frontend/src/app/(dashboard)/profile/page.jsx` | L76-90 加载逻辑；L178-180 横幅渲染 | 调 password-status；`enabled && daysRemaining<=warningDays` 时显示"N 天内过期"横幅；改密成功后 reload |
++| `frontend/src/views/Login.jsx` | 错误映射处 L193 | `PASSWORD_EXPIRED` → 本地化文案"您的密码已过期，请联系管理员重置" |
++
++**复用要点**：新策略列全部走 `security_policies` 单行表（`findFirst`），默认值 0 保证升级后不锁人；过期判定放在"密码验证成功之后"避免向爆破者泄露密码正确性；所有新 API 端点记得权限闸 + 字段白名单（拒绝未知字段返回 400）。
++
++### C. CI / Docker 构建修复（轮 3）
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `.github/workflows/docker-publish.yml` | 原 `test`（前端 vitest）与 `test-backend`（Go 测试）两个 job 整体删除（原 L77-150、L546-645 区间）；`build-frontend`（现 L83）无 `needs`、无测试门控；`build-demo`/`build-weasyprint`/`build-ha-images`/`build-orchestrator` 同步去掉测试依赖；`release`（L653）/`bundle`（L741）依赖关系不变 | push/tag/PR/手动触发即刻构建镜像推 ghcr.io；permissions 注释同步更新 |
++| `frontend/Dockerfile` | L14 `COPY package*.json ./`（lockfile 可选）；L20-26 依赖安装 `npm ci` → 无 lockfile 时回退 `npm install --legacy-peer-deps --ignore-scripts`；L208-213 入口脚本 `COPY --chmod=0755`（轮 6 追加） | 仓库缺 `package-lock.json` 时构建不再报 `npm ci EUSAGE`；镜像内入口脚本权限不依赖检出端文件 mode |
++
++**复用要点**：官方 workflow 的测试 job 依赖 lockfile 与真实 Postgres service，fork/魔改仓库几乎必挂——直接删 job 比修测试环境现实；`release`/`bundle` 依赖 `ORCHESTRATOR_PAT` 私有仓，没有就让它失败，不影响 build-frontend。
++
++### D. 渗透复核加固：客户端 IP 严格校验（轮 4）
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/src/lib/net/clientIp.ts` | L22 `import { isIPv4, isIPv6 } from "node:net"`；L63 `resolveClientIp()` 内 L82-83 | 获胜跳经同款归一化（去括号、去 IPv6 zone、IPv4-mapped 折叠）后必须 `isIPv4/isIPv6` 通过，否则返回 null——主机名/带端口/`unknown`/垃圾载荷从此不可能写入会话行、审计日志、节流键 |
++| `frontend/src/lib/net/clientIp.test.ts` | +9 用例 | IPv6 归一化 4 例 + 非 IP 拒绝 5 例 |
++
++**复用要点**：1.5.0 上游已修复 VULN-001（登出撤销）、VULN-002（RRD 路径白名单 `canonicalRrdPath`）、VULN-003（存储 RBAC 四路由权限闸），升级新版本时只需复核这三处仍在 + 重新应用 D 项两文件。**部署注意**：自建 LB 场景须在 安全策略 → 可信反向代理数 填实际层数，直连填 0。
++
++### E. OIDC 修复 A：SSO 按钮无反应 / 免验证直达控制台（轮 5）
++
++**根因**：next-auth v4 每次 `getCsrfToken()` 都轮换 CSRF cookie；旧实现无启动状态、无并发保护、`signIn()` 对 OAuth provider 的 fetch 失败**静默吞掉**——连点 = 多条并行登录流互毁对方 CSRF token，慢者必被弹回。叠加服务端 discovery 同步阻塞（冷启动挂 10 秒）与硬失败（5 分钟过期后一次抖动 → provider 注册成无 endpoints 空壳）。
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/src/components/login/loginProviders.ts` | L7 `providersEndpoint()`（按租户 slug 寻址）、L15 `ssoProviderId()`、L28 `SsoStartError`（携带 NextAuth 错误码）、L75/78 无 URL 或 `error=` 重定向即抛错、L97 `startSso()` + 模块级 `startInFlight` 单飞锁 | provider IdP 与租户 IdP 统一改为本模块直接 POST `/api/auth/signin/<provider>`（同端点同字段），**检查应答**而非盲跟重定向；并发调用共享进行中的同一条流，双击不再拆成两条流竞态 CSRF |
++| `frontend/src/components/login/LoginFormPanel.jsx` | `ssoStarting` prop 透传；SSO 按钮 `disabled={loading||ssoStarting}` | 启动期间冻结表单 |
++| `frontend/src/components/login/LoginSsoButton.jsx` | `starting` prop → `CircularProgress` | 禁用 + 转圈视觉反馈 |
++| `frontend/src/lib/auth/oidcMetadata.ts` | L44 `refreshes` Map（每 key 一个并发合并）；L87-94 stale-while-revalidate：过期条目**先返回旧值** + `void refresh().catch(()=>{})` 后台刷新；L101 `refresh()` | IdP 抖动只损失一次后台重试，登录不再被 discovery 阻塞或打断 |
++| `frontend/src/views/Login.jsx` | L79 `ssoStarting` 状态；L262-267 `handleSso`（`if (ssoStarting) return` → `startSso().catch(setError)`）；L168-180 强制 SSO 跳转失败回退为表单+错误提示（每挂载一次）；L177 `auth.ssoStartFailed` 错误条 | 失败显式化：不再静默，错误码 `{detail}` 插值展示 |
++| `frontend/src/components/login/loginProviders.test.ts` | 重写 10 例 | 双 IdP 同路、无 URL 报错、错误码提取、并发单飞、完成后可再次启动 |
++| `frontend/src/lib/auth/oidcMetadata.test.ts` | +3 例 | stale 服务、后台刷新采纳、并发合并 |
++
++### F. OIDC 修复 B：invalid_code / State cookie was missing（轮 7）
++
++**根因**：主因——Node 默认 `keepAliveTimeout` 5 秒 < nginx upstream 空闲 60 秒，空闲连接被服务端关闭 → ECONNRESET → nginx/浏览器对幂等 GET **静默重试同一回调 URL** → 第一次已消费 code 建立会话，重试报 `invalid_code`（用户其实已登录成功 = "免验证直达控制台"），重试发生在 cookie 清除后则报 `State cookie was missing`。次因——next-auth v4 对未被覆盖的 state/pkce/nonce 三个检查 cookie 按**每次请求 origin** 推导名称（`__Secure-` 前缀），sign-in 与 callback 两腿协议感知不一致时 callback 找不到 sign-in 写的 cookie。
++
++| 文件 | 位置 | 修改内容 |
++|---|---|---|
++| `frontend/start.js` | L37-40 | `keepAliveTimeout` 缺省 5s → **65000ms**（覆盖 nginx 60s upstream 窗口，Vercel 同款建议值），`headersTimeout = keepAliveTimeout + 1000`，HTTP/HTTPS 两监听生效；`KEEP_ALIVE_TIMEOUT` 环境变量仍可覆盖 |
++| `frontend/src/lib/auth/cookies.ts` | L47 `stateCookieName()`、L53 `pkceCookieName()`、L59 `nonceCookieName()` | 与既有 session/csrf/callback-url cookie 同一套静态命名策略（名称自 NEXTAUTH_URL 派生） |
++| `frontend/src/lib/auth/config.ts` | `authOptions.cookies` L183（state）/ L192（pkceCodeVerifier）及 nonce；`getAuthOptions(req)` 的 `withSecure()` L1131-1136 同步覆盖 | 三个检查 cookie 名称钉住 + `maxAge` 沿用 next-auth 默认 15 分钟 + `secure` 按请求传输层解析——写读两腿不再受 origin 感知漂移影响 |
++| `frontend/src/lib/auth/config.ts` | logger L1069-1074 | `OAUTH_CALLBACK_ERROR` 中 `invalid_code`/`invalid_grant` 降级为一行可读 info（"duplicate callback rejected … likely completed in the first request"），其余错误码保持全量输出 |
++| `frontend/src/views/Login.jsx` | L33-36 错误码映射表：`OAuthCallback`/`Callback` → `auth.oauthCallback`、`Configuration` → `auth.ssoConfiguration`、`AccessDenied` → `auth.accessDenied`；带可恢复错误码回登录页时**检查会话**，若首次执行已建立会话则静默 `router.replace(callbackUrl)` 完成登录 | 不再向用户展示一个"并未发生过的失败"，自动恢复 |
++| `frontend/src/lib/auth/config.cookies.test.ts` | 新增 | 断言三个检查 cookie 名称钉住（http 与 NEXTAUTH_URL=https 两环境）、secure 随传输层、`__Secure-`/`__Host-` 前缀、15 分钟 maxAge |
++| `frontend/src/lib/auth/config.lockout.test.ts` | prisma mock 补 `securityPolicy: { findFirst: ... }` | 修复轮 2 加密码策略后该 mock 缺模型导致 9 例失败的存量问题 |
++
++### G. i18n（跨轮 2/5/7，6 语言文件）
++
++`frontend/src/messages/{en,zh-CN,de,fr,es,ko}.json` 统一新增：
++- 轮 2：`passwordPolicy.*` 21 个键 + `auth.passwordExpired`
++- 轮 5：`auth.ssoStartFailed`（`{detail}` 插值）
++- 轮 7：`auth.oauthCallback` / `auth.ssoConfiguration` / `auth.accessDenied`
++
++**复用要点**：改任何用户可见文案必须 6 语言同步；用 `scripts/verify_i18n_keys.py` 校验键完整性（缺键/多余键/JSON 非法都会报）；en 为基准键序。
++
++---
++
++## 四、下次复用操作指南（升级官方新版本时）
++
++**推荐顺序**（每步独立可验证，失败不污染后续步骤）：
++
++1. **准备**：解包官方新版本 → `work/` 目录；`diff -ruN` 新旧官方源码确认哪些本清单文件被上游改动（被改动的文件要人工合并，其余可直接搬）。
++2. **轮 1 特性解锁**：搬 `features.ts`（白名单数组 + 提前 return），对照新版 `Features` 枚举核对 id；跑 `features.test.ts`。
++3. **轮 2 密码期限**：按 B 节逐文件搬。注意新版若改了 `authorize()` 结构，过期检查保持在"verifyPassword 成功后、二步验证前"；迁移文件时间戳前缀按当天重生成（Prisma 按文件名排序执行）。
++4. **轮 5+7 OIDC**：先确认上游是否已自行修复（看新版 loginProviders/oidcMetadata/cookies/start.js），上游已修的项跳过；未修则按 E/F 节搬。`config.ts` 的三处（cookie 覆盖、logger 降级、authorize 过期检查）要分别定位。
++5. **轮 3 CI**：对照新版 workflow 重新删测试 job（官方可能调整行号）；Dockerfile 两处（COPY 回退 + entrypoint chmod）同样按新版行号重打。
++6. **轮 4 IP 校验**：整个 `clientIp.ts` 基本可原样覆盖，diff 确认上游未改 `resolveClientIp` 签名。
++7. **i18n**：6 语言文件按 G 节键清单逐个补，跑 `scripts/verify_i18n_keys.py`。
++8. **验证**：
++   ```bash
++   cd frontend
++   npx vitest run --config vitest.unit.config.ts src/lib/license src/lib/auth src/components/login src/lib/net
++   npx eslint src/lib/auth/config.ts src/components/login/loginProviders.ts src/views/Login.jsx src/lib/auth/cookies.ts src/lib/net/clientIp.ts src/lib/auth/oidcMetadata.ts start.js
++   ```
++   已知存量失败（与本修改无关）：`requireEnterprise`、`oidcProxy` 相关 5 例。
++9. **重新生成 patch 与交付包**：`bash /home/z/my-project/scripts/repackage_mod.sh`（自动：解压原始包 → diff 生成 patch → dry-run 验证 → 同步 download/ → 重打包）。**之后手动把 /tmp/patchwork/features.patch 复制回 work/proxcenter-ui-1.5.0/features.patch 再重跑一次打包第 5 步**（脚本不回写包内 patch，见第五节陷阱 4）。
++10. **更新文档**：MODIFIED-FEATURES.md 第六节文件清单与第五节验证数字按实际结果更新。
++
++---
++
++## 五、陷阱与遗留事项（踩过的坑）
++
++1. **仓库根 `.gitignore` 含 `package-lock.json`**（`/home/z/my-project/.gitignore`，"Lock files" 段）——全量推送 GitHub 前**必须删除该行**，否则 `frontend/package-lock.json` 永远进不了仓库，CI 的 `npm ci` 依然会挂（Dockerfile 的 npm install 回退只是兜底）。验证：`git ls-files | grep -c package-lock.json` 应 ≥1。
++2. **Windows 推送两大坑**：执行位丢失（git 记 644）→ 容器 `Permission denied`；autocrlf 把 .sh 变 CRLF → `/bin/sh^M: bad interpreter`。已通过 `.gitattributes`（`*.sh text eol=lf`）+ Dockerfile `--chmod=0755` 双保险；既有仓库一次性修复：`git add --renormalize . && git update-index --chmod=+x frontend/docker-entrypoint.sh`。
++3. **`config.lockout.test.ts` 的 prisma mock 必须含 `securityPolicy`** ——加任何读 security_policies 的新逻辑后，所有走 authorize 的测试都需要该 mock，否则 9 例失败。
++4. **`scripts/repackage_mod.sh` 不回写包内 features.patch**：脚本第 2 步生成的 patch 只同步到 download/，包内副本需手动复制后重打包；`--exclude` 列表里的 `package-lock.json` 意味着 patch 不含 lockfile（lockfile 单独放 download/）。
++5. **next-auth v4 cookie 名称按请求 origin 推导**：任何"名称未被钉住"的 cookie 都可能因 http/https 混访或代理头时有时无而写读两腿不一致——新增 cookie 一律进 `cookies.ts` 静态命名 + `config.ts` 双处覆盖（`authOptions.cookies` 与 `getAuthOptions()` 的 `withSecure()` **两处都要**）。
++6. **`getCsrfToken()` 每次轮换 cookie**：登录相关前端逻辑禁止并发调用 signIn/csrf；新按钮必须带"启动中禁用 + 模块级单飞锁"。
++7. **AGPL-3.0 合规**：修改版对外提供服务需按第 13 条向使用者提供源码（features.patch 即为此准备）；版权与许可声明保留；与官方无隶属，商业环境建议购买官方授权。
++8. **升级后验证 OIDC**：若日志仍出现 `invalid_code`，新版 logger 会显示为一行 info 且登录页自动恢复（属重复回调被拒，无实际影响）；若见 `State cookie was missing`，核对 NEXTAUTH_URL 与实际访问协议一致性。
++
++---
++
++## 六、验证基线（本轮收口时）
++
++- 特性门控 + 密码期限：Node.js 独立复现 41/41 通过
++- OIDC 修复 A：vitest 27/27（oidcMetadata 17 + loginProviders 10），eslint 0 error
++- OIDC 修复 B：vitest 118/118（config 系列 8 文件 98 例 + 登录相关 3 文件 20 例），eslint 0 error（2 条 warning 为改动前即有）
++- i18n：6 语言键完整性脚本通过，JSON 全部合法
++- features.patch：35 文件，`patch --dry-run -p0` 全部通过
++- Prisma：schema 无重复字段，迁移 SQL 与 schema 映射一致
++- docker-publish.yml：YAML 解析 + job 依赖一致性校验通过

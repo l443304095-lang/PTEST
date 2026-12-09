@@ -77,6 +77,11 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
   const [providersLoaded, setProvidersLoaded] = useState(false)
   const [redirectingSso, setRedirectingSso] = useState(false)
   const [ssoStarting, setSsoStarting] = useState(false)
+  // While a recoverable OAuth error (?error=OAuthCallback) is checked for an
+  // already-created session, the page holds back both the form and the error
+  // message and shows the spinner instead — the silent completion either
+  // navigates away or the message appears after the check settles.
+  const [recovering, setRecovering] = useState(false)
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -121,8 +126,15 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
       .finally(() => setProvidersLoaded(true))
   }, [tenantSlug])
 
-  // A refused OIDC account link comes back as a code; any other error is
-  // shown through the map above (friendly text) or verbatim when unknown.
+  // OIDC error codes that reach this page as ?error=... are shown through
+  // the map above (friendly text) or verbatim when unknown. A DUPLICATE
+  // OAuth callback (OAuthCallback / Callback) is special: the FIRST execution
+  // of the same callback URL usually already exchanged the code, set the
+  // session cookie and logged the user in, and this redirect is the replay.
+  // While the session is checked the message is HELD BACK — rendering it
+  // immediately would flash a failure the user never experienced before the
+  // silent completion kicks in. If no session exists (the callback really
+  // failed) or the check does not settle within 5s, the message shows anyway.
   useEffect(() => {
     if (!errorParam) return
     const decoded = decodeURIComponent(errorParam)
@@ -131,30 +143,50 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
       setError(t('auth.oidcLinkRefused'))
       return
     }
-    setError(OAUTH_ERROR_KEYS[decoded] ? t(OAUTH_ERROR_KEYS[decoded]) : decoded)
-  }, [errorParam, t])
 
-  // A duplicate OAuth callback bounces here with ?error=... while the FIRST
-  // execution of the same callback already exchanged the code and set the
-  // session (its response reached the browser first, or it logged the user
-  // in on another parallel request). In that case the sign-in succeeded:
-  // complete it silently instead of showing an error.
-  useEffect(() => {
-    if (!errorParam) return
-    const decoded = decodeURIComponent(errorParam)
-    if (!RECOVERABLE_OAUTH_ERRORS.has(decoded)) return
+    const message = OAUTH_ERROR_KEYS[decoded] ? t(OAUTH_ERROR_KEYS[decoded]) : decoded
+    if (!RECOVERABLE_OAUTH_ERRORS.has(decoded)) {
+      setError(message)
+      return
+    }
+
     let cancelled = false
+    setRecovering(true)
+
+    const showHeldBackMessage = () => {
+      if (cancelled) return
+      cancelled = true
+      setRecovering(false)
+      setError(message)
+    }
+    // getSession() talks to /api/auth/session on the same origin; a stuck
+    // answer must not spin forever — fall back to the visible error.
+    const timeout = setTimeout(showHeldBackMessage, 5000)
 
     getSession()
       .then(session => {
-        if (cancelled || !session?.user) return
-        router.replace(callbackUrl)
-        router.refresh()
+        if (cancelled) return
+        if (session?.user) {
+          cancelled = true
+          clearTimeout(timeout)
+          router.replace(callbackUrl)
+          router.refresh()
+          return
+        }
+        clearTimeout(timeout)
+        showHeldBackMessage()
       })
-      .catch(() => {})
+      .catch(() => {
+        clearTimeout(timeout)
+        showHeldBackMessage()
+      })
 
-    return () => { cancelled = true }
-  }, [errorParam, callbackUrl, router])
+    return () => {
+      cancelled = true
+      clearTimeout(timeout)
+      setRecovering(false)
+    }
+  }, [errorParam, callbackUrl, router, t])
 
   // Auto-redirect to the IdP when forced. Skipped on the /access escape hatch
   // and whenever an OIDC error bounced us back (?error=), to avoid a loop.
@@ -266,9 +298,10 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
       .finally(() => setSsoStarting(false))
   }, [callbackUrl, oidcProviderId, ssoStarting, t])
 
-  // Hold the full-screen spinner until setup + providers are known, and while
-  // an SSO auto-redirect is in flight, so the local form never flashes.
-  if (checkingSetup || !providersLoaded || redirectingSso) {
+  // Hold the full-screen spinner until setup + providers are known, while
+  // an SSO auto-redirect is in flight, and while a duplicate-callback
+  // session recovery is being checked, so the local form never flashes.
+  if (checkingSetup || !providersLoaded || redirectingSso || recovering) {
     return (
       <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <CircularProgress />
