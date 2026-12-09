@@ -43,6 +43,30 @@ const OAUTH_ERROR_KEYS = {
 // instead of showing an error for a failure the user never experienced.
 const RECOVERABLE_OAUTH_ERRORS = new Set(['OAuthCallback', 'Callback'])
 
+// A callback whose code was already consumed cannot be resumed when its first
+// execution left no session (the response carrying the cookie was lost, or the
+// browser never stored it). There is exactly one way out: start a FRESH flow.
+// The IdP still holds the SSO session the operator just opened, so the retry
+// costs one redirect and no prompt. Bounded twice — once per mount, and once
+// per minute across reloads — so an IdP that genuinely refuses can never turn
+// this into a redirect loop.
+const SSO_RETRY_KEY = 'proxcenter.ssoCallbackRetryAt'
+const SSO_RETRY_WINDOW_MS = 60_000
+
+function claimSsoCallbackRetry() {
+  try {
+    const last = Number(window.sessionStorage.getItem(SSO_RETRY_KEY) || 0)
+
+    if (Number.isFinite(last) && Date.now() - last < SSO_RETRY_WINDOW_MS) return false
+    window.sessionStorage.setItem(SSO_RETRY_KEY, String(Date.now()))
+
+    return true
+  } catch {
+    // Private mode or storage disabled: no retry rather than a possible loop.
+    return false
+  }
+}
+
 // signIn() reports success even when the browser refused the Secure session
 // cookie of an https install opened over plain HTTP; the page would then bounce
 // back to /login without a word. Returns the HTTPS address to show, or null.
@@ -82,6 +106,10 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
   // message and shows the spinner instead — the silent completion either
   // navigates away or the message appears after the check settles.
   const [recovering, setRecovering] = useState(false)
+  // One fresh SSO start per mount after a consumed authorization code (see
+  // claimSsoCallbackRetry): the ref survives the effect re-running when the
+  // provider id resolves, so the retry can never fire twice.
+  const ssoRetryRef = useRef(false)
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -173,7 +201,27 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
           router.refresh()
           return
         }
+        // No session: the first execution did not land a cookie either, so
+        // there is nothing to resume and re-showing the message would dead-end
+        // the operator on "the code was already used". Start one fresh flow
+        // instead — a new authorize always yields a new code.
+        //
+        // Waits for the provider list first: a tenant login page addresses its
+        // own IdP ("oidc-<tenant>"), and that id only arrives with the answer.
+        // The effect re-runs when it does; the 5s fallback above keeps running
+        // so a provider fetch that never settles cannot spin forever.
+        if (!providersLoaded) return
         clearTimeout(timeout)
+        if (!ssoRetryRef.current && claimSsoCallbackRetry()) {
+          ssoRetryRef.current = true
+          cancelled = true
+          setRecovering(false)
+          setRedirectingSso(true)
+          startSso(oidcProviderId, callbackUrl, ssoDeps)
+            .catch(e => setError(t('auth.ssoStartFailed', { detail: ssoErrorDetail(e) })))
+            .finally(() => setRedirectingSso(false))
+          return
+        }
         showHeldBackMessage()
       })
       .catch(() => {
@@ -186,7 +234,7 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
       clearTimeout(timeout)
       setRecovering(false)
     }
-  }, [errorParam, callbackUrl, router, t])
+  }, [errorParam, callbackUrl, router, t, oidcProviderId, providersLoaded])
 
   // Auto-redirect to the IdP when forced. Skipped on the /access escape hatch
   // and whenever an OIDC error bounced us back (?error=), to avoid a loop.

@@ -429,3 +429,74 @@ was missing`，请核对 NEXTAUTH_URL 与实际访问协议是否一致（本节
 但 secure cookie 在纯 http 访问下被浏览器拒收是浏览器行为，应使用 https 访问或
 将 NEXTAUTH_URL 改为 http 并在内网隔离环境使用）。自建反代场景无需任何配置变更：
 `start.js` 的 65 秒 keepAliveTimeout 已从服务端消除竞态窗口。
+
+## 十四、OIDC 回调重放：日志降级失效 + 回调逐请求取证 + 退出后自愈（2026-12-09）
+
+**现象**（自建镜像，`docker logs`）：
+
+```
+[next-auth][error][OAUTH_CALLBACK_ERROR] OPError: invalid_code (code 不存在或已被消费)   ×3，间隔 0.9s / 1.1s
+[next-auth][error][OAUTH_CALLBACK_ERROR] TypeError: State cookie was missing.
+[next-auth][error][OAUTH_CALLBACK_ERROR] OPError: invalid_code                            +4.3s
+```
+
+用户侧表现为"登录 → 退出 → 再登录"必现"SSO 登录未能完成：授权码已被使用"。
+
+**根因一（确定的代码缺陷）：第十三节的日志降级从未生效。** next-auth 把 provider
+错误再包一层 `OAuthCallbackError`（`core/errors.js` 的 `UnknownError`），该包装类只
+复制 `message` / `code` / `stack`，**不复制** openid-client `OPError` 的 `name` 与
+`error` 字段。于是 OPError 只以**消息文本**"invalid_code (…)"存在，原判断
+`oauthError?.name === 'OPError'` 永远为假，每次重放都打印完整堆栈 —— 这就是"修过
+一轮、日志却毫无变化"的原因。改为从 `error` / `message` / `cause` 里按文本识别
+`invalid_code` / `invalid_grant`，命中时只打一行 info 并带上 IdP 的原文描述。
+
+**根因二（本次实测证据）：同一个回调 URL 被请求 3–4 次。** 时间戳显示三次
+`invalid_code` 相隔约 1 秒，随后又出现一次"State cookie was missing"——两次执行
+**互斥**：state cookie 缺失说明此前有一次执行已经把它清掉（即成功换码），而那次的
+授权码已被消费，所以后续请求必然是 `invalid_code`。也就是说：**首次执行成功、把 code
+消费掉了，后续 2–3 次是对同一 URL 的重放**。谁在重放，服务端不可见（浏览器对
+"响应中途断连的 GET"的静默重试、手动刷新/后退、恢复的标签页、反代重试，四种形态
+完全一致）。
+
+**为什么"退出后"才复现**：重放本身一直存在，但首次执行已经种下会话 cookie，登录页
+的 `?error=OAuthCallback` 自动恢复（第十三节）会静默完成登录，所以用户看不见。
+退出后会话被撤销/清除，同样的重放发生时 `getSession()` 返回 null，恢复无从下手，
+错误条才第一次露出来。**退出的作用不是引发故障，而是拿掉了遮住故障的那层会话。**
+
+**修复**：
+
+- `frontend/src/lib/auth/oauthCallbackReplay.ts`（新增）：纯函数——识别回调路径
+  （`oidc` / `oidc-<tenant>`，排除 credentials/ldap 共用的同一端点）、识别
+  `OAuthCallback` / `Callback` 错误重定向、对 code/state 只留可对照的前缀
+  （`maskSecret`）、把一次回调请求描述成单行 JSON。
+- `frontend/src/app/api/auth/[...nextauth]/route.ts`：
+  1. **逐请求取证**——每个 OIDC 回调打一行 `[auth-oidc][callback] {...}`，含
+     code/state 前缀、state/session cookie 是否存在、`x-forwarded-proto`、host、
+     referer、`sec-fetch-mode`、UA。四个待定问题的答案都在这行里（见下表）。
+  2. **服务端自愈**——回调以 `?error=OAuthCallback|Callback` 结束时，若首次执行留下
+     的会话仍然有效（与 jwt 读路径同规则：账号启用、租户启用、会话行存活），直接
+     302 到该流程记录的 callbackUrl，不再把操作员丢在错误页。比只靠浏览器端
+     `getSession()` 更可靠（脚本被拦、getSession 卡住、标签页提前关闭都能兜住）。
+  3. 所有回调响应加 `Cache-Control: no-store`（授权码一次性，禁止任何缓存重放）。
+- `frontend/src/lib/auth/config.ts`：修好第十三节的日志降级（见根因一）。
+- `frontend/src/views/Login.jsx`：没有会话可恢复时，不再直接展示"授权码已被使用"，
+  而是**自动重开一次全新 SSO 流程**（新 authorize 必然产生新 code；IdP 侧会话还在，
+  代价是一次跳转、无二次认证）。双重限流：每次挂载最多一次 + 每次加载最多一次
+  60 秒窗口，避免把 IdP 的真实故障变成重定向环。
+
+**测试**：`oauthCallbackReplay.test.ts`（新增，纯函数：路径解析、两个错误码、非
+OIDC provider 拒绝、掩码、日志行字段）。
+
+**部署提示**：重建镜像后复现一次，抓这一行即可定案：
+
+```bash
+docker logs proxcenter-frontend 2>&1 | grep '\[auth-oidc\]\[callback\]' | tail -20
+```
+
+| 新日志看到的形态 | 结论与下一步 |
+|---|---|
+| 同一 `code` 前缀出现 2+ 次，`referer` 是 IdP、`fetchMode: navigate` | 浏览器/反代在重放回调 GET：核对反代 `proxy_next_upstream`/`retries`，确认容器入口是 `node start.js`（`cat /proc/1/cmdline`）以拿到 65 秒 keepAlive |
+| 同一 `code`，`referer` 是本站、`fetchMode: navigate` | 人工刷新/后退或标签页恢复；`no-store` + 服务端自愈已覆盖 |
+| 每个 `code` 都不同且都 `invalid_code` | 不是重放：token 端点与 authorize 的 client/realm 不一致，查 client_id / issuer |
+| `stateCookie: missing` 且 `proto` / `host` 与访问地址不一致 | http/https 或 host 漂移，`NEXTAUTH_URL` 与实际访问地址、IdP 注册的回跳地址三者对齐 |
+

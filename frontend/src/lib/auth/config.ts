@@ -1055,25 +1055,47 @@ export const authOptions: NextAuthOptions = {
       }
 
       // A replayed OAuth callback: the authorization code was already
-      // exchanged — usually by the SAME request retried after a dropped
-      // keep-alive connection (proxy or browser pool), whose first execution
-      // already consumed the code and set the session. That first execution
-      // logged the user in, so this error is the ECHO of a success, not a
-      // broken sign-in: one compact line instead of a stack, and the login
-      // page recovers on its own (see the session check in views/Login.jsx).
+      // exchanged — by the SAME request retried after a dropped connection
+      // (proxy or browser pool), whose first execution already consumed the
+      // code and set the session. That first execution logged the user in, so
+      // this error is the ECHO of a success, not a broken sign-in: one compact
+      // line instead of a stack, and the login page recovers on its own (see
+      // the session check in views/Login.jsx).
+      //
+      // The provider error reaches this logger WRAPPED. next-auth's
+      // `OAuthCallbackError` (core/errors.js) extends `UnknownError`, which
+      // copies `message`, `code` and `stack` from the cause and nothing else —
+      // so openid-client's OPError survives as the MESSAGE
+      // ("invalid_code (code 不存在或已被消费)"), never as `name === "OPError"`.
+      // An earlier version gated on that name and therefore never matched:
+      // every replay kept printing the full next-auth stack, which is why the
+      // logs of an otherwise-diagnosed replay looked unchanged.
       const meta = metadata as {
-        error?: { name?: string; error?: string; error_description?: string; message?: string }
+        error?: {
+          name?: string
+          message?: string
+          error?: string
+          error_description?: string
+          cause?: { message?: string; error?: string }
+        }
         providerId?: string
       } | undefined
       const oauthError = meta?.error
-      const messageMatch = /^(invalid_code|invalid_grant)\b/.exec(oauthError?.message ?? '')
-      const oauthErrorCode = oauthError?.error ?? messageMatch?.[1] ?? null
-      if (code === 'OAUTH_CALLBACK_ERROR' && oauthError?.name === 'OPError'
-        && (oauthErrorCode === 'invalid_code' || oauthErrorCode === 'invalid_grant')) {
+      // Both spellings the IdP may use for "this code is not (or no longer)
+      // valid", read from wherever it survived: the wrapper's own field, its
+      // message, or its cause.
+      const oauthErrorText = [
+        oauthError?.error,
+        oauthError?.message,
+        oauthError?.cause?.error,
+        oauthError?.cause?.message,
+      ].filter((value): value is string => typeof value === 'string' && value.length > 0).join(' ')
+      const oauthErrorCode = /(?:^|[^a-z_])(invalid_code|invalid_grant)\b/i.exec(oauthErrorText)?.[1]?.toLowerCase() ?? null
+      if (code === 'OAUTH_CALLBACK_ERROR' && oauthErrorCode) {
         console.info(
-          `[auth-oidc] duplicate callback rejected (${oauthErrorCode}${
-            oauthError.error_description ? `: ${oauthError.error_description}` : ''
-          }) — the sign-in itself likely completed in the first request; provider=${meta?.providerId ?? 'unknown'}`,
+          `[auth-oidc] callback rejected by the IdP (${oauthErrorCode}) — the authorization code was already exchanged, ` +
+          `so the sign-in itself likely completed in an earlier request; provider=${meta?.providerId ?? 'unknown'} ` +
+          `detail=${oauthErrorText || 'none'}`,
         )
         return
       }
