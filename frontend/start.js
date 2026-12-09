@@ -23,14 +23,26 @@ process.chdir(__dirname)
 const PORT = Number.parseInt(process.env.PORT, 10) || 3000
 const hostname = process.env.HOSTNAME || '0.0.0.0'
 
+// Node's default keepAliveTimeout is 5s, but every proxy in front of us
+// pools upstream connections far longer (nginx keeps an idle one for 60s).
+// The proxy reuses an idle connection at the exact moment Node has already
+// scheduled its close, the request dies mid-flight with ECONNRESET, and
+// idempotent GETs are silently retried — an OAuth callback among them. The
+// replayed authorization code is already consumed, so the sign-in fails with
+// "invalid_code" while the FIRST exchange silently logged the user in.
+// 65s covers nginx's 60s upstream idle (keepalive_timeout) with margin, the
+// same value Vercel recommends for Next.js behind a proxy. KEEP_ALIVE_TIMEOUT
+// still overrides it; HEADERS_TIMEOUT must stay above keepAliveTimeout (Node
+// requirement) so it rides along.
 let keepAliveTimeout = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT, 10)
 if (
   Number.isNaN(keepAliveTimeout) ||
   !Number.isFinite(keepAliveTimeout) ||
   keepAliveTimeout < 0
 ) {
-  keepAliveTimeout = undefined
+  keepAliveTimeout = 65000
 }
+const headersTimeout = keepAliveTimeout + 1000
 
 // Load Next.js config from standalone build
 const nextConfig = require('./.next/required-server-files.json').config
@@ -198,6 +210,7 @@ async function main() {
 
   if (keepAliveTimeout) {
     server.keepAliveTimeout = keepAliveTimeout
+    server.headersTimeout = headersTimeout
   }
 
   // WebSocket server (noServer mode — we handle upgrade routing ourselves).
@@ -245,6 +258,7 @@ async function main() {
 
       if (keepAliveTimeout) {
         nextServer.keepAliveTimeout = keepAliveTimeout
+        nextServer.headersTimeout = headersTimeout
       }
 
       try {

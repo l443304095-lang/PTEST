@@ -34,6 +34,34 @@ export function csrfCookieName(): string {
     : 'next-auth.csrf-token'
 }
 
+// The OIDC check cookies (state, PKCE verifier, nonce) need the same static
+// treatment. Left to next-auth's defaults, their NAME is re-derived from the
+// per-request origin (`__Secure-` prefix whenever the detected origin is
+// https), so a mixed-protocol path — NEXTAUTH_URL unset with proxy headers
+// present on one leg and absent on the other, or an http sign-in start and an
+// https callback — makes the callback look for a cookie name the sign-in POST
+// never wrote: "State cookie was missing", every time, with no server-side
+// trace of anything wrong. Like the three above, the name is frozen from the
+// environment for the process lifetime and only the `secure` flag follows the
+// actual transport.
+export function stateCookieName(): string {
+  return envPrefersSecureCookies()
+    ? '__Secure-next-auth.state'
+    : 'next-auth.state'
+}
+
+export function pkceCookieName(): string {
+  return envPrefersSecureCookies()
+    ? '__Secure-next-auth.pkce.code_verifier'
+    : 'next-auth.pkce.code_verifier'
+}
+
+export function nonceCookieName(): string {
+  return envPrefersSecureCookies()
+    ? '__Secure-next-auth.nonce'
+    : 'next-auth.nonce'
+}
+
 export function requestPrefersSecure(headers: Headers | null | undefined): boolean {
   if (!headers) return false
   const proto = headers.get('x-forwarded-proto')

@@ -14,6 +14,7 @@
 | 日志管理 (Syslog/SIEM 转发) | 已开启 | 设置 → 监控 → Syslog；审计日志转发到 syslog/SIEM 收集器 |
 | **密码期限设置** | **新增功能** | 设置 → 访问控制 → 密码策略（详见第三节） |
 | **HA 配置** | **已开启** | 设置 → 基础设施 → HA（详见第四节） |
+| **OIDC 登录稳定性** | **缺陷修复** | SSO 按钮无反应 / 免验证直达控制台 / 回调 invalid_code / State cookie 丢失（详见第十一、十三节） |
 
 其余企业功能（DRS、跨集群迁移、AI、合规、White Label 等）保持原有 fail-closed 许可门控，未做任何改动。
 
@@ -100,6 +101,13 @@ keepalived/VIP 故障转移），配置文件已随包提供：
 
 - 核心逻辑 Node.js 独立复现测试 **41/41 通过**：7 个特性在各种许可证状态下的门控行为；
   密码过期计算（89/90/91 天边界、警告窗口、无时间戳豁免、策略禁用、登录门判定）
+- OIDC 登录修复 vitest **27/27 通过**：oidcMetadata 17 例（含 stale 服务 3 例）、
+  loginProviders 10 例（含错误显式化与并发单飞 4 例）；改动文件 eslint 0 error
+- OIDC 回调健壮性修复（第十三节）vitest **118/118 通过**：config 系列 8 文件 98 例
+  （含新增 cookie 名钉住 / __Secure- 前缀 / maxAge 断言）、登录相关 3 文件 20 例；
+  `config.lockout.test.ts` 的 prisma mock 补齐 `securityPolicy`（第二轮新增密码策略后
+  该 mock 缺模型导致 9 例 unit 运行失败，属历史遗留，已一并修复）；其余 5 例失败
+  （requireEnterprise/oidcProxy）经 git stash 基线比对确认为存量问题，与本轮无关
 - 全部修改源码文件通过 esbuild 语法检查
 - i18n：6 种语言 21 个新键 + 登录错误文案，键完整性脚本校验通过，JSON 全部合法
 - Prisma schema 无重复字段；迁移 SQL 与 schema 映射一致
@@ -120,11 +128,18 @@ keepalived/VIP 故障转移），配置文件已随包提供：
 修改  frontend/src/app/api/v1/users/route.ts          （创建用户写 password_changed_at）
 修改  frontend/src/app/api/v1/users/[id]/route.ts     （重置/改密写时间戳；清密码同步清时间戳）
 修改  frontend/src/app/(dashboard)/settings/page.jsx  （注册密码策略标签页）
-修改  frontend/src/views/Login.jsx                    （PASSWORD_EXPIRED 文案映射）
+修改  frontend/src/views/Login.jsx                    （PASSWORD_EXPIRED 文案映射；SSO 启动状态与错误提示，见第十一节）
+修改  frontend/src/components/login/loginProviders.ts （SSO 启动单飞锁 + 显式错误，见第十一节）
+修改  frontend/src/components/login/loginProviders.test.ts（测试重写：显式错误 + 单飞 + 错误码提取）
+修改  frontend/src/components/login/LoginFormPanel.jsx（SSO 按钮接线启动状态）
+修改  frontend/src/components/login/LoginSsoButton.jsx（启动中禁用 + 转圈）
+修改  frontend/src/lib/auth/oidcMetadata.ts           （discovery 过期先返回旧值 + 后台刷新，见第十一节）
+修改  frontend/src/lib/auth/oidcMetadata.test.ts      （+3 stale 行为用例）
 修改  frontend/src/app/(dashboard)/profile/page.jsx   （密码到期提醒横幅）
 修改  frontend/src/messages/{en,zh-CN,de,fr,es,ko}.json（6 语言文案）
 修改  .github/workflows/docker-publish.yml    （删除测试 job，build-frontend 直接构建）
-修改  frontend/Dockerfile                       （lockfile 可选 + npm install 回退）
+修改  frontend/Dockerfile                       （lockfile 可选 + npm install 回退；入口脚本 --chmod=0755，见第十二节）
+新增  .gitattributes                            （*.sh 强制 LF，防 Windows 提交 CRLF，见第十二节）
 新增  frontend/prisma/migrations/20261125120000_password_max_age/migration.sql
 新增  frontend/src/app/api/v1/settings/password-policy/route.ts
 新增  frontend/src/app/api/v1/auth/password-status/route.ts
@@ -132,7 +147,7 @@ keepalived/VIP 故障转移），配置文件已随包提供：
 新增  features.patch / 本文件
 ```
 
-完整差异见包内 `features.patch`（24 个文件，可用 `git apply features.patch` 复现）。
+完整差异见包内 `features.patch`（31 个文件，可用 `git apply features.patch` 复现）。
 
 ## 七、许可证与合规提醒
 
@@ -180,7 +195,7 @@ docker compose -f docker-compose.community.yml up -d
   也不会再因 `npm ci EUSAGE` 失败。
 
 **建议**：若你的 GitHub 仓库缺 `frontend/package-lock.json`，把包内该文件提交进仓库
-（下载目录已单独提供副本）。回退 `npm install` 只是没有 lockfile 时的兑底，提交
+（下载目录已单独提供副本）。回退 `npm install` 只是没有 lockfile 时的兜底，提交
 lockfile 才能完全锁定依赖版本。
 
 **注意**：`release` / `bundle` 两个 job 仅在打 `v*` 标签时运行，且仍依赖 orchestrator
@@ -261,3 +276,152 @@ lockfile 才能完全锁定依赖版本。
 四个漏洞相对 1.4.10 在 1.5.0 均已闭合；本包在其上仅对 VULN-004 的
 `clientIp.ts` 做防御性收紧（+测试，2 个文件）。建议部署本 1.5.0 修改版镜像后，
 按上文"部署注意"核对可信反向代理设置，并安排渗透复测确认四个漏洞关闭。
+
+## 十一、OIDC 登录修复：点击 SSO 无反应 / 多次点击后免验证直达控制台（2026-12-09）
+
+**现象**：登录页点击 SSO 按钮经常无任何反应（不跳转 IdP），连点多次偶尔才成功；
+有时多点几次后不出现 IdP 验证页，直接进入控制台。
+
+**根因**（两处，叠加成间歇性故障）：
+
+1. **CSRF Cookie 竞态（前端）**：next-auth v4 的每次 `getCsrfToken()` 都会请求
+   `/api/auth/csrf`，而该端点**每次调用都轮换 CSRF cookie**。旧实现：按钮无启动状态、
+   无并发保护，provider IdP 走客户端 `signIn()`（OAuth provider 下 fetch/解析失败被
+   **静默吞掉**）——快速连点 = 多个并行登录流互相作废对方的 CSRF token，慢的那个
+   必然 `CSRFTokenMismatch` 被弹回登录页，看起来就是"点了没反应"；某次流成功跳到
+   IdP 后，若 IdP 自身会话仍有效则立即回跳直进控制台，即"免验证直达控制台"。
+2. **Discovery 同步阻塞与硬失败（服务端）**：`getAuthOptions()` 对被寻址的 provider
+   **同步**调用 `resolveOidcMetadata()`（10 秒预算）——缓存冷启动时登录 POST 被挂住
+   （用户视为无响应、继续狂点，加剧竞态）；缓存 5 分钟过期后，一次瞬时的 IdP 不可达
+   /DNS 抖动会让 discovery **直接抛异常**，provider 退化注册为"无 endpoints 空壳"
+   （config.ts 的兜底），随后所有登录请求都以错误重定向失败，直到某次刷新成功为止。
+
+**修复**：
+
+- `frontend/src/components/login/loginProviders.ts`：provider IdP 与租户 IdP 统一改为
+  由本模块直接 POST（同一端点同一字段，与 `signIn()` 线上行为一致），应答被检查而非盲跟：
+  无跳转 URL 或命中错误重定向（`error=` 参数）时抛 `SsoStartError`（携带 NextAuth 错误码）；
+  模块级**单飞锁**——并发调用共享进行中的同一个流程，双击不再拆成两条流竞态 CSRF。
+- `frontend/src/views/Login.jsx`：SSO 按钮加 `ssoStarting` 状态（启动中禁用 + 转圈）；
+  启动失败把 `auth.ssoStartFailed`（6 语言）连同错误码写上登录页错误条，不再静默；
+  强制跳转（forceSsoRedirect）失败后回退为表单+错误提示，不再永久转圈（每挂载仅尝试一次）。
+- `frontend/src/lib/auth/oidcMetadata.ts`：stale-while-revalidate——过期条目**先返回旧值**
+  并后台去重刷新，IdP 抖动只损失一次后台重试，不再打断任何人的登录；冷启动的并发请求
+  合并为一次 discovery fetch。
+- i18n：`auth.ssoStartFailed`（6 语言），`{detail}` 插值显示错误码如 ` (Configuration)`。
+
+**测试**：`loginProviders.test.ts` 重写（10 例：双 IdP 同路、无 URL 报错、错误码提取、
+并发单飞、完成后可再次启动）；`oidcMetadata.test.ts` 新增 stale 服务、后台刷新采纳、
+并发合并 3 例；连同原有用例共 27/27 通过（vitest.unit.config）。
+
+**部署提示**：升级镜像后若仍偶发跳转失败，登录页现在会直接显示原因与 NextAuth 错误码；
+`Configuration` 多为容器无法访问 IdP 的 discovery 地址（出站/DNS/代理），可按
+`docs/` 与设置页的 OIDC 出站代理配置排查。
+
+## 十二、入口脚本权限修复：Windows 推送后 Linux 容器 Permission denied（2026-12-09）
+
+**现象**：从 Windows 机器 git push 后构建的镜像，Linux 容器启动报
+`/app/docker-entrypoint.sh: Permission denied`（或行尾被转换时报
+`/bin/sh^M: bad interpreter`）。
+
+**根因**：
+
+- **执行位丢失**：Windows 文件系统没有 +x 位，git 在 Windows 上新建/提交的文件一律
+  记为 `100644`。旧 Dockerfile 的入口脚本 COPY 无 `--chmod`：`COPY --from=builder
+  /app/docker-entrypoint.sh ./docker-entrypoint.sh`——文件在镜像里的权限完全继承
+  构建上下文（CI 检出的 644），`ENTRYPOINT` 执行时即 Permission denied。厂商自己
+  的 Linux 仓库存储的是 `100755`，所以官方构建从未触发。HA 两个镜像的 Dockerfile
+  厂商均写了 `RUN chmod +x` 兜底，唯独 frontend 这处漏了。
+- **行尾转换**：Windows git 若开了 autocrlf，检出的 `.sh` 变 CRLF，提交 CRLF blob
+  后，Linux 容器内 shebang 行尾带 `\r`，解释器路径找不到。
+
+**修复**：
+
+- `frontend/Dockerfile`：入口脚本 COPY 改为 `--chmod=0755`（本文件其余 COPY 已在
+  用 `--chmod=0555`，BuildKit 语法已由首行 `syntax=docker/dockerfile:1` 声明，无新
+  兼容性要求）——镜像内权限不再依赖检出端的文件 mode，从 Windows / macOS / Linux
+  推送的仓库都能构建出可启动的镜像。
+- 新增根目录 `.gitattributes`：`*.sh text eol=lf`——无论提交方平台与 autocrlf 设置，
+  git 仓库内所有 shell 脚本 blob 一律为 LF，检出到任何平台也是 LF。
+- 包内全部 `.sh`（docker-entrypoint、HA 三个 entrypoint、track_script、CI 辅助、
+  安装器）均为 LF + 755；CI 的 `check-staging-inputs.sh` 以 `bash` 调用，不受 mode
+  影响。
+
+**对既有仓库的一次性修复**（Windows 本机在仓库根目录执行，或 Linux 上同理）：
+
+```bash
+git add .gitattributes
+git add --renormalize .        # 按新规则重写已提交的 CRLF blob
+git update-index --chmod=+x frontend/docker-entrypoint.sh   # 补记执行位
+git commit -m "fix: Linux 容器入口脚本权限与行尾（Windows 推送兼容）"
+git push
+```
+
+改完这版起，即使以后继续从 Windows 提交，镜像构建也不再依赖检出端的权限与行尾。
+
+## 十三、OIDC 回调健壮性修复：invalid_code（code 不存在或已被消费）/ State cookie was missing（2026-12-09）
+
+**现象**（容器日志）：
+
+```
+[next-auth][error][OAUTH_CALLBACK_ERROR] OPError: invalid_code (code 不存在或已被消费)
+[next-auth][error][OAUTH_CALLBACK_ERROR] TypeError: State cookie was missing.
+```
+
+用户侧表现为：点击 SSO 后不出现 IdP 验证页直接进入控制台（IdP 已有会话时回调
+立即完成，属正常 SSO 行为，但伴随日志报错）；偶发回到登录页并看到原始错误码；
+多次重试后偶尔成功。三行日志其实是**同一个回调 URL 被执行两次**的完整轨迹。
+
+**根因**（主从两层，均已修复）：
+
+1. **主因：Node 默认 keepAliveTimeout（5 秒）远短于反向代理的 upstream 空闲窗口
+   （nginx keepalive 连接池 60 秒）**。代理在空闲 5–60 秒的连接上发出回调 GET 时，
+   Node 恰好已调度关闭该连接 → ECONNRESET；GET 是幂等请求，nginx `proxy_next_upstream`
+   与浏览器都会**静默重试同一条 URL** → 授权码被第一次执行消费、建立会话（用户
+   静默登录成功），重试的那次拿同一 code 去换 → `invalid_code`；若重试发生在成功
+   响应清除 state cookie 之后 → `State cookie was missing`。间歇性、与空闲时长相关，
+   完全吻合日志形态（2 秒内的成对报错）。
+2. **次因：state/pkce/nonce 三个 OIDC 检查 cookie 的名称未被钉住**。本应用对
+   session/csrf/callback-url cookie 的策略是"名称从 NEXTAUTH_URL 静态派生 +
+   secure 标记按请求传输层解析"（`lib/auth/cookies.ts`），但 next-auth v4 对
+   **未被覆盖的**三个检查 cookie 按**每次请求的 origin** 重新推导名称
+   （`__Secure-` 前缀 + `secure`）。sign-in POST 与 callback GET 两条腿的协议
+   感知一旦不一致（NEXTAUTH_URL 未设置 + 代理头时有时无，或 http/https 混访），
+   callback 会去找一个 sign-in 从未写过的 cookie 名 → `State cookie was missing`。
+
+**修复**：
+
+- `frontend/start.js`：`keepAliveTimeout` 缺省从 `undefined`（Node 默认 5s）改为
+  **65000ms**，`headersTimeout = keepAliveTimeout + 1000`，HTTP 与 HTTPS 两个监听
+  都生效；`KEEP_ALIVE_TIMEOUT` 环境变量仍可覆盖。65 秒覆盖 nginx 60 秒 upstream
+  空闲窗口（Vercel 对 Next.js 反代的同款建议值），消除连接复位 → 静默重试 →
+  重复消费授权码的链条。
+- `frontend/src/lib/auth/cookies.ts`：新增 `stateCookieName()` / `pkceCookieName()` /
+  `nonceCookieName()`，与既有三个 cookie 同一套静态命名策略。
+- `frontend/src/lib/auth/config.ts`：`authOptions.cookies` 与 `getAuthOptions(req)`
+  的 `withSecure()` 补上 `state` / `pkceCodeVerifier` / `nonce` 三个覆盖（名称静态、
+  `maxAge` 沿用 next-auth 默认 15 分钟、`secure` 按请求传输层）。写读两腿不再受
+  origin 感知漂移影响。
+- `frontend/src/lib/auth/config.ts` logger：`OAUTH_CALLBACK_ERROR` 中 OPError 为
+  `invalid_code` / `invalid_grant` 的情形降级为一行可读 info（"duplicate callback
+  rejected … likely completed in the first request"），不再整段堆栈；其余错误码保持
+  原样全量输出，不损失诊断字段。
+- `frontend/src/views/Login.jsx`：① NextAuth 错误码友好化——`OAuthCallback`/`Callback`
+  → `auth.oauthCallback`、`Configuration` → `auth.ssoConfiguration`、`AccessDenied` →
+  `auth.accessDenied`（未知码仍原文显示）；② **自动恢复**——带可恢复错误码回到登录页
+  时检查会话，若首次执行已建立会话则静默 `router.replace(callbackUrl)` 完成登录，
+  不再向用户展示一个"并未发生过的失败"。
+- i18n：`auth.oauthCallback` / `auth.ssoConfiguration` / `auth.accessDenied`（6 语言）。
+
+**测试**：`config.cookies.test.ts` 扩展为断言三个检查 cookie 的名称钉住（http 与
+`NEXTAUTH_URL=https` 两种环境）、secure 标记随传输层、`__Secure-`/`__Host-` 前缀、
+15 分钟 maxAge；`config.lockout.test.ts` mock 补齐；相关 8 文件 98 例 + 登录相关
+3 文件 20 例全部通过；改动文件 eslint 0 error（2 条 warning 为改动前即有的
+`set-state-in-effect` 模式）。
+
+**部署提示**：升级镜像后请一并重试原故障路径（登录 → SSO → 回调）。若仍有
+`invalid_code`，日志将显示为一行 info 且登录页会自动恢复；若仍见 `State cookie
+was missing`，请核对 NEXTAUTH_URL 与实际访问协议是否一致（本节次因已消除名称漂移，
+但 secure cookie 在纯 http 访问下被浏览器拒收是浏览器行为，应使用 https 访问或
+将 NEXTAUTH_URL 改为 http 并在内网隔离环境使用）。自建反代场景无需任何配置变更：
+`start.js` 的 65 秒 keepAliveTimeout 已从服务端消除竞态窗口。

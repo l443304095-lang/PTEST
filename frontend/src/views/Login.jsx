@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { getCsrfToken, getSession, signIn } from 'next-auth/react'
 import { useTranslations } from 'next-intl'
@@ -19,9 +19,29 @@ import LoginShell from '@components/login/LoginShell'
 import { useBranding } from '@/contexts/BrandingContext'
 import { safeCallbackUrl } from '@/lib/auth/safeCallbackUrl'
 import { droppedSessionHttpsAddress } from '@/lib/auth/insecureLogin'
-import { providersEndpoint, ssoProviderId, startSso } from '@/components/login/loginProviders'
+import { providersEndpoint, ssoProviderId, SsoStartError, startSso } from '@/components/login/loginProviders'
 
-const ssoDeps = { signIn, getCsrfToken, fetch: (...args) => fetch(...args), navigate: url => window.location.assign(url) }
+const ssoDeps = { getCsrfToken, fetch: (...args) => fetch(...args), navigate: url => window.location.assign(url) }
+
+/** Human-readable detail appended to the SSO start error, e.g. " (Configuration)". */
+const ssoErrorDetail = e => (e instanceof SsoStartError && e.code ? ` (${e.code})` : '')
+
+// NextAuth error codes that reach this page as ?error=... after an OAuth
+// callback failure, mapped to their localized message. Unlisted codes stay
+// shown verbatim so a future next-auth code is never silently swallowed.
+const OAUTH_ERROR_KEYS = {
+  OAuthCallback: 'auth.oauthCallback',
+  Callback: 'auth.oauthCallback',
+  Configuration: 'auth.ssoConfiguration',
+  AccessDenied: 'auth.accessDenied',
+}
+// The codes a DUPLICATE callback produces. When the same callback URL is
+// executed twice (a retried request after a dropped keep-alive connection,
+// or a re-opened redirect), the first execution consumed the code, created
+// the session and logged the user in; the replay fails here. If a session
+// exists, the sign-in actually SUCCEEDED and the page just finishes it
+// instead of showing an error for a failure the user never experienced.
+const RECOVERABLE_OAUTH_ERRORS = new Set(['OAuthCallback', 'Callback'])
 
 // signIn() reports success even when the browser refused the Secure session
 // cookie of an https install opened over plain HTTP; the page would then bounce
@@ -56,6 +76,7 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
   // flashes before an auto-redirect or a hide decision.
   const [providersLoaded, setProvidersLoaded] = useState(false)
   const [redirectingSso, setRedirectingSso] = useState(false)
+  const [ssoStarting, setSsoStarting] = useState(false)
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -100,16 +121,46 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
       .finally(() => setProvidersLoaded(true))
   }, [tenantSlug])
 
-  // A refused OIDC account link comes back as a code; any other error is shown as received.
+  // A refused OIDC account link comes back as a code; any other error is
+  // shown through the map above (friendly text) or verbatim when unknown.
   useEffect(() => {
     if (!errorParam) return
     const decoded = decodeURIComponent(errorParam)
 
-    setError(decoded === 'OidcLinkRefused' ? t('auth.oidcLinkRefused') : decoded)
+    if (decoded === 'OidcLinkRefused') {
+      setError(t('auth.oidcLinkRefused'))
+      return
+    }
+    setError(OAUTH_ERROR_KEYS[decoded] ? t(OAUTH_ERROR_KEYS[decoded]) : decoded)
   }, [errorParam, t])
+
+  // A duplicate OAuth callback bounces here with ?error=... while the FIRST
+  // execution of the same callback already exchanged the code and set the
+  // session (its response reached the browser first, or it logged the user
+  // in on another parallel request). In that case the sign-in succeeded:
+  // complete it silently instead of showing an error.
+  useEffect(() => {
+    if (!errorParam) return
+    const decoded = decodeURIComponent(errorParam)
+    if (!RECOVERABLE_OAUTH_ERRORS.has(decoded)) return
+    let cancelled = false
+
+    getSession()
+      .then(session => {
+        if (cancelled || !session?.user) return
+        router.replace(callbackUrl)
+        router.refresh()
+      })
+      .catch(() => {})
+
+    return () => { cancelled = true }
+  }, [errorParam, callbackUrl, router])
 
   // Auto-redirect to the IdP when forced. Skipped on the /access escape hatch
   // and whenever an OIDC error bounced us back (?error=), to avoid a loop.
+  // One attempt per mount: a failed start falls back to the form with the
+  // error shown instead of spinning forever or restarting in a loop.
+  const autoSsoTried = useRef(false)
   useEffect(() => {
     if (
       providersLoaded &&
@@ -117,12 +168,16 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
       forceSsoRedirect &&
       !forceLocal &&
       !errorParam &&
-      !redirectingSso
+      !redirectingSso &&
+      !autoSsoTried.current
     ) {
+      autoSsoTried.current = true
       setRedirectingSso(true)
-      void startSso(oidcProviderId, callbackUrl, ssoDeps)
+      startSso(oidcProviderId, callbackUrl, ssoDeps)
+        .catch(e => setError(t('auth.ssoStartFailed', { detail: ssoErrorDetail(e) })))
+        .finally(() => setRedirectingSso(false))
     }
-  }, [providersLoaded, oidcEnabled, forceSsoRedirect, forceLocal, errorParam, redirectingSso, callbackUrl, oidcProviderId])
+  }, [providersLoaded, oidcEnabled, forceSsoRedirect, forceLocal, errorParam, redirectingSso, callbackUrl, oidcProviderId, t])
 
   const handleLogin = useCallback(async () => {
     setLoading(true)
@@ -204,8 +259,12 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
   }, [])
 
   const handleSso = useCallback(() => {
-    void startSso(oidcProviderId, callbackUrl, ssoDeps)
-  }, [callbackUrl, oidcProviderId])
+    if (ssoStarting) return
+    setSsoStarting(true)
+    startSso(oidcProviderId, callbackUrl, ssoDeps)
+      .catch(e => setError(t('auth.ssoStartFailed', { detail: ssoErrorDetail(e) })))
+      .finally(() => setSsoStarting(false))
+  }, [callbackUrl, oidcProviderId, ssoStarting, t])
 
   // Hold the full-screen spinner until setup + providers are known, and while
   // an SSO auto-redirect is in flight, so the local form never flashes.
@@ -239,6 +298,7 @@ export default function LoginPage({ forceLocal = false, tenantSlug = null }) {
         rememberMe={rememberMe} setRememberMe={setRememberMe}
         capsLock={capsLock} onPasswordKey={handleKeyEvent}
         loading={loading}
+        ssoStarting={ssoStarting}
         error={error}
         mounted={mounted}
         onSubmit={handleLogin}

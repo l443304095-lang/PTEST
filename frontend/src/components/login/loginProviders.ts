@@ -17,31 +17,91 @@ export function ssoProviderId(answer: { oidcProviderId?: unknown } | null | unde
   return typeof id === 'string' && (id === PROVIDER_IDP || id.startsWith(`${PROVIDER_IDP}-`)) ? id : PROVIDER_IDP
 }
 
+/**
+ * Why an SSO start failed. Raised instead of the previous silent no-op:
+ * next-auth's client signIn() swallows every fetch/parse failure of an OAuth
+ * provider, so a failed start looked like a dead button — the operator clicked
+ * again and again, and every click was one more parallel flow racing on the
+ * rotating CSRF cookie. `code` carries the NextAuth error of the answer URL
+ * (e.g. "Configuration" for a discovery failure), for the error message.
+ */
+export class SsoStartError extends Error {
+  readonly code?: string
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.name = 'SsoStartError'
+    if (code) this.code = code
+  }
+}
+
 export type SsoDeps = {
-  signIn: (provider: string, options: { callbackUrl: string }) => Promise<unknown>
   getCsrfToken: () => Promise<string | undefined>
   fetch: typeof fetch
   navigate: (url: string) => void
 }
 
 /**
- * Start the SSO button's flow. The provider IdP goes through next-auth's client
- * signIn() as always. A tenant IdP is deliberately absent from the public
- * provider list (it would enumerate the tenants), and signIn() refuses a
- * provider it does not list, so its sign-in is posted directly: the same
- * request signIn() would send, to a route that registers that one provider.
+ * NextAuth error URL ("/api/auth/error?error=..." and, defensively, any
+ * answer carrying an `error` search param). Returns the error code, else null.
  */
-export async function startSso(providerId: string, callbackUrl: string, deps: SsoDeps): Promise<void> {
-  if (providerId === PROVIDER_IDP) {
-    await deps.signIn(providerId, { callbackUrl })
-    return
+function errorUrlCode(url: string): string | null {
+  try {
+    const parsed = new URL(url, 'https://same-origin.invalid')
+    return parsed.searchParams.get('error')
+  } catch {
+    return null
   }
+}
+
+/**
+ * The sign-in POST next-auth's client sends, in our own hands: same endpoint,
+ * same form fields, but the answer is examined instead of blindly followed —
+ * a missing url or an error redirect raises SsoStartError where the client
+ * signIn() navigated nowhere or into an error page without a word.
+ */
+async function postSignIn(providerId: string, callbackUrl: string, deps: SsoDeps): Promise<string> {
   const csrfToken = (await deps.getCsrfToken()) || ''
   const res = await deps.fetch(`/api/auth/signin/${encodeURIComponent(providerId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ csrfToken, callbackUrl, json: 'true' }),
   })
-  const data = await res.json().catch(() => ({}))
-  deps.navigate(typeof data?.url === 'string' && data.url ? data.url : callbackUrl)
+  const data = (await res.json().catch(() => null)) as { url?: unknown } | null
+  const url = typeof data?.url === 'string' && data.url ? data.url : null
+
+  if (!url) {
+    // Non-JSON answer (unknown provider, a proxy error page) or no url at all.
+    throw new SsoStartError(`SSO sign-in POST answered no redirect URL (HTTP ${res.status})`)
+  }
+  const code = errorUrlCode(url)
+  if (code) throw new SsoStartError(`SSO sign-in refused by next-auth (${code})`, code)
+  return url
+}
+
+// One SSO flow at a time, per browser tab. Every start fetches a fresh CSRF
+// token, and /api/auth/csrf rotates the cookie on every call — two parallel
+// starts invalidate each other's token and the slower POST bounces off with
+// CSRFTokenMismatch. Exactly what repeated clicking on a slow start produced.
+let startInFlight: Promise<void> | null = null
+
+/**
+ * Start the SSO flow of one NextAuth provider id and send the browser to the
+ * IdP. The provider IdP and a tenant IdP take the same path: a tenant IdP is
+ * deliberately absent from the public provider list (it would enumerate the
+ * tenants) and signIn() refuses a provider it does not list, so both sign-ins
+ * are posted directly — to a route that registers the one provider addressed.
+ * Concurrent calls share the flow that is already running and reject with it
+ * when it fails, so a double-click can no longer split into two flows.
+ */
+export function startSso(providerId: string, callbackUrl: string, deps: SsoDeps): Promise<void> {
+  if (startInFlight) return startInFlight
+  const flow = (async () => {
+    const url = await postSignIn(providerId, callbackUrl, deps)
+    deps.navigate(url)
+  })()
+  startInFlight = flow.finally(() => {
+    startInFlight = null
+  })
+  return startInFlight
 }

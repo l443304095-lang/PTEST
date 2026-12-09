@@ -38,10 +38,15 @@ type MetadataConfig = Pick<
 const TTL_MS = 5 * 60_000
 const TIMEOUT_MS = 10_000
 const cache = new Map<string, { at: number; value: OidcMetadata }>()
+// One discovery refresh at a time per connection: a sign-in POST and a
+// background refresh of the same key would otherwise fetch the same
+// document twice, in parallel.
+const refreshes = new Map<string, Promise<OidcMetadata>>()
 
 /** Exposed for tests. */
 export function clearOidcMetadataCache(): void {
   cache.clear()
+  refreshes.clear()
 }
 
 /** Discovery document URL of an issuer, trailing slashes trimmed. */
@@ -60,7 +65,7 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
  */
 export async function resolveOidcMetadata(
   config: MetadataConfig,
-  deps: { fetchImpl?: typeof fetch; resolve?: (host: string) => Promise<string[]> } = {},
+  deps: { fetchImpl?: typeof fetch; resolve?: (host: string) => Promise<string[]>; now?: () => number } = {},
 ): Promise<OidcMetadata> {
   if (config.authorizationUrl) {
     return {
@@ -74,39 +79,70 @@ export async function resolveOidcMetadata(
   const strict = config.strictUrls === true
   const url = discoveryUrlOf(config.issuerUrl)
   const key = `${config.id}|${url}|${strict}`
+  const now = deps.now ?? Date.now
   const hit = cache.get(key)
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value
+  if (hit && now() - hit.at < TTL_MS) return hit.value
 
-  const fetchImpl = deps.fetchImpl ?? fetch
-  const dispatcher = oidcFetchDispatcher(config, url, process.env, { strict })
-  const res = await fetchImpl(url, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-    ...(strict ? { redirect: "error" } : {}),
-    ...(dispatcher ? { dispatcher } : {}),
-  } as RequestInit)
-  if (!res.ok) throw new Error(`OIDC discovery answered HTTP ${res.status}`)
-
-  const doc = await res.json()
-  const issuer = text(doc?.issuer)
-  const authorization = text(doc?.authorization_endpoint)
-  if (!issuer || !authorization) throw new Error("OIDC discovery document lacks issuer or authorization_endpoint")
-
-  const value: OidcMetadata = {
-    issuer,
-    authorization_endpoint: authorization,
-    token_endpoint: text(doc.token_endpoint),
-    userinfo_endpoint: text(doc.userinfo_endpoint),
-    jwks_uri: text(doc.jwks_uri),
+  if (hit) {
+    // Stale but known-good: serve it at once and refresh in the background.
+    // Re-reading discovery synchronously here would hold the sign-in POST for
+    // up to TIMEOUT_MS on every cold cache — the operator reads that as a dead
+    // button and clicks again — and a transient IdP outage would fail every
+    // sign-in for its whole duration (the provider registers without endpoints
+    // then, see config.ts). With a stale entry served, an outage costs one
+    // background retry instead of the users' logins.
+    void refresh(config, deps, key).catch(() => {})
+    return hit.value
   }
-  if (strict) {
-    // This server calls these three; the authorization endpoint is the browser's.
-    const called = [value.token_endpoint, value.userinfo_endpoint, value.jwks_uri].filter((e): e is string => !!e)
-    await Promise.all(called.map(endpoint => assertPublicHttpsUrl(endpoint, deps.resolve)))
-  }
+  return refresh(config, deps, key)
+}
 
-  cache.set(key, { at: Date.now(), value })
-  return value
+/** Fetch, validate and cache the discovery document of one connection. */
+function refresh(
+  config: MetadataConfig,
+  deps: { fetchImpl?: typeof fetch; resolve?: (host: string) => Promise<string[]>; now?: () => number },
+  key: string,
+): Promise<OidcMetadata> {
+  const inflight = refreshes.get(key)
+  if (inflight) return inflight
+  const flow = (async () => {
+    const strict = config.strictUrls === true
+    const url = discoveryUrlOf(config.issuerUrl)
+    const fetchImpl = deps.fetchImpl ?? fetch
+    const dispatcher = oidcFetchDispatcher(config, url, process.env, { strict })
+    const res = await fetchImpl(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      ...(strict ? { redirect: "error" } : {}),
+      ...(dispatcher ? { dispatcher } : {}),
+    } as RequestInit)
+    if (!res.ok) throw new Error(`OIDC discovery answered HTTP ${res.status}`)
+
+    const doc = await res.json()
+    const issuer = text(doc?.issuer)
+    const authorization = text(doc?.authorization_endpoint)
+    if (!issuer || !authorization) throw new Error("OIDC discovery document lacks issuer or authorization_endpoint")
+
+    const value: OidcMetadata = {
+      issuer,
+      authorization_endpoint: authorization,
+      token_endpoint: text(doc.token_endpoint),
+      userinfo_endpoint: text(doc.userinfo_endpoint),
+      jwks_uri: text(doc.jwks_uri),
+    }
+    if (strict) {
+      // This server calls these three; the authorization endpoint is the browser's.
+      const called = [value.token_endpoint, value.userinfo_endpoint, value.jwks_uri].filter((e): e is string => !!e)
+      await Promise.all(called.map(endpoint => assertPublicHttpsUrl(endpoint, deps.resolve)))
+    }
+
+    cache.set(key, { at: (deps.now ?? Date.now)(), value })
+    return value
+  })().finally(() => {
+    refreshes.delete(key)
+  })
+  refreshes.set(key, flow)
+  return flow
 }
 
 type HttpOptionsFn = (url: URL, options: Record<string, any>) => Record<string, any>

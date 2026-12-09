@@ -9,6 +9,9 @@ vi.mock("@/lib/db/prisma", () => ({
     user: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     userTenant: { findFirst: vi.fn(), upsert: vi.fn() },
     rbacUserRole: { findFirst: vi.fn() },
+    // Password-age policy (getUserPasswordAgeStatus): a missing row reads as
+    // the policy being off, which is what these lockout tests assume.
+    securityPolicy: { findFirst: vi.fn().mockResolvedValue(null) },
   },
 }))
 vi.mock("@/lib/auth/password", () => ({

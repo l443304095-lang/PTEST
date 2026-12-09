@@ -111,6 +111,52 @@ describe("resolveOidcMetadata", () => {
   })
 })
 
+describe("resolveOidcMetadata stale handling", () => {
+  // A discovery outage used to fail every sign-in for as long as it lasted
+  // (the provider then registers without endpoints, see config.ts): the stale
+  // document is served instead, and the refresh happens out of the sign-in's
+  // way.
+  it("serves a stale document when a refresh fails, instead of failing", async () => {
+    const calls: any[] = []
+    const good = await resolveOidcMetadata(base(), { fetchImpl: fetchOf(DOC, calls) })
+    const brokenNow = Date.now() + 10 * 60_000 // past the 5 min TTL
+    const brokenCalls: any[] = []
+    await expect(
+      resolveOidcMetadata(base(), {
+        fetchImpl: (async (u: string, i: any) => {
+          brokenCalls.push([u, i])
+          throw new Error("idp unreachable")
+        }) as unknown as typeof fetch,
+        now: () => brokenNow,
+      }),
+    ).resolves.toEqual(good)
+    expect(brokenCalls).toHaveLength(1) // the failing refresh was attempted
+  })
+
+  it("refreshes a stale document in the background and adopts the new value", async () => {
+    const calls: any[] = []
+    const stale = await resolveOidcMetadata(base(), { fetchImpl: fetchOf(DOC, calls) })
+    const later = Date.now() + 10 * 60_000
+    const updated = { ...DOC, authorization_endpoint: "https://idp.acme.example/realms/a/auth-v2" }
+    const m = await resolveOidcMetadata(base(), { fetchImpl: fetchOf(updated, calls), now: () => later })
+    expect(m).toEqual(stale) // served at once, before the refresh lands
+    await new Promise(resolve => setTimeout(resolve, 10)) // let the background refresh settle
+    expect(await resolveOidcMetadata(base(), { fetchImpl: fetchOf(updated, calls), now: () => later })).toEqual(updated)
+    expect(calls).toHaveLength(2)
+  })
+
+  it("collapses concurrent cold-cache refreshes into one fetch", async () => {
+    const calls: any[] = []
+    const fetchImpl = fetchOf(DOC, calls)
+    const [a, b] = await Promise.all([
+      resolveOidcMetadata(base(), { fetchImpl }),
+      resolveOidcMetadata(base(), { fetchImpl }),
+    ])
+    expect(a).toEqual(b)
+    expect(calls).toHaveLength(1)
+  })
+})
+
 describe("connectionHttpOptions", () => {
   it("gives a strict connection the agent that checks every address, whatever the defaults", () => {
     const opts = connectionHttpOptions(base({ strictUrls: true }))(new URL("https://idp.acme.example/token"), {})

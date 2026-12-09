@@ -205,8 +205,12 @@ ENV PROXCENTER_REPORTING_URL=http://weasyprint:5000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/api/health || exit 1
 
-# Copy entrypoint
-COPY --from=builder --chown=nextjs:nodejs /app/docker-entrypoint.sh ./docker-entrypoint.sh
+# Copy entrypoint. --chmod=0755 is deliberate: the exec bit of the source
+# file does not survive a checkout on Windows (git records every file as
+# 100644 there), so a repository pushed from Windows built an image whose
+# ENTRYPOINT failed with "Permission denied" on Linux. Explicit chmod in the
+# image makes the run stage immune to whatever mode the checkout carried.
+COPY --from=builder --chown=nextjs:nodejs --chmod=0755 /app/docker-entrypoint.sh ./docker-entrypoint.sh
 
 # Start: entrypoint inits DB, CMD starts unified server
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

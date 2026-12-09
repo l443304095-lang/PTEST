@@ -28,6 +28,7 @@ export default function LoginFormPanel({
   rememberMe, setRememberMe,
   capsLock, onPasswordKey,
   loading,
+  ssoStarting = false,
   error,
   onSubmit,
   onSso,
@@ -94,7 +95,7 @@ export default function LoginFormPanel({
 
           {oidcEnabled && (
             <Box sx={{ mb: 3 }}>
-              <LoginSsoButton providerName={oidcProviderName} onClick={onSso} disabled={loading} />
+              <LoginSsoButton providerName={oidcProviderName} onClick={onSso} disabled={loading || ssoStarting} starting={ssoStarting} />
             </Box>
           )}
 

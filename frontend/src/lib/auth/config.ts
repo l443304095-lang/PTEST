@@ -70,6 +70,9 @@ import {
   sessionCookieName,
   callbackUrlCookieName,
   csrfCookieName,
+  stateCookieName,
+  pkceCookieName,
+  nonceCookieName,
   envPrefersSecureCookies,
   resolveCookieSecure,
 } from './cookies'
@@ -167,6 +170,43 @@ export const authOptions: NextAuthOptions = {
         sameSite: 'lax' as const,
         path: '/',
         secure: envPrefersSecureCookies(),
+      },
+    },
+    // The OIDC check cookies are overridden for the same reason as the three
+    // above: left to next-auth's defaults their NAME is re-derived from the
+    // per-request origin, so it can differ between the sign-in POST that sets
+    // them and the callback GET that reads them (mixed protocol / proxy
+    // header drift) — the callback then reports "State cookie was missing"
+    // although the browser sent everything. The maxAge values mirror
+    // next-auth's own defaults (15 minutes).
+    state: {
+      name: stateCookieName(),
+      options: {
+        httpOnly: true,
+        sameSite: 'lax' as const,
+        path: '/',
+        secure: envPrefersSecureCookies(),
+        maxAge: 60 * 15,
+      },
+    },
+    pkceCodeVerifier: {
+      name: pkceCookieName(),
+      options: {
+        httpOnly: true,
+        sameSite: 'lax' as const,
+        path: '/',
+        secure: envPrefersSecureCookies(),
+        maxAge: 60 * 15,
+      },
+    },
+    nonce: {
+      name: nonceCookieName(),
+      options: {
+        httpOnly: true,
+        sameSite: 'lax' as const,
+        path: '/',
+        secure: envPrefersSecureCookies(),
+        maxAge: 60 * 15,
       },
     },
   },
@@ -1014,6 +1054,30 @@ export const authOptions: NextAuthOptions = {
         return
       }
 
+      // A replayed OAuth callback: the authorization code was already
+      // exchanged — usually by the SAME request retried after a dropped
+      // keep-alive connection (proxy or browser pool), whose first execution
+      // already consumed the code and set the session. That first execution
+      // logged the user in, so this error is the ECHO of a success, not a
+      // broken sign-in: one compact line instead of a stack, and the login
+      // page recovers on its own (see the session check in views/Login.jsx).
+      const meta = metadata as {
+        error?: { name?: string; error?: string; error_description?: string; message?: string }
+        providerId?: string
+      } | undefined
+      const oauthError = meta?.error
+      const messageMatch = /^(invalid_code|invalid_grant)\b/.exec(oauthError?.message ?? '')
+      const oauthErrorCode = oauthError?.error ?? messageMatch?.[1] ?? null
+      if (code === 'OAUTH_CALLBACK_ERROR' && oauthError?.name === 'OPError'
+        && (oauthErrorCode === 'invalid_code' || oauthErrorCode === 'invalid_grant')) {
+        console.info(
+          `[auth-oidc] duplicate callback rejected (${oauthErrorCode}${
+            oauthError.error_description ? `: ${oauthError.error_description}` : ''
+          }) — the sign-in itself likely completed in the first request; provider=${meta?.providerId ?? 'unknown'}`,
+        )
+        return
+      }
+
       console.error(`[next-auth][error][${code}]`, metadata)
     },
   },
@@ -1058,6 +1122,22 @@ export async function getAuthOptions(req?: Request): Promise<NextAuthOptions> {
       csrfToken: {
         name: csrfCookieName(),
         options: { ...opts.cookies!.csrfToken!.options, secure },
+      },
+      // Same per-request flag for the OIDC check cookies: the sign-in POST
+      // and the callback GET must both mark them sendable over whatever
+      // transport the browser actually used, or the callback finds no state
+      // cookie (its Secure one is withheld over http) and reports it missing.
+      state: {
+        name: stateCookieName(),
+        options: { ...opts.cookies!.state!.options, secure },
+      },
+      pkceCodeVerifier: {
+        name: pkceCookieName(),
+        options: { ...opts.cookies!.pkceCodeVerifier!.options, secure },
+      },
+      nonce: {
+        name: nonceCookieName(),
+        options: { ...opts.cookies!.nonce!.options, secure },
       },
     },
   })

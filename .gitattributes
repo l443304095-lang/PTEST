@@ -1,0 +1,9 @@
+# Line-ending and mode policy for every checkout of this repository.
+#
+# The shell scripts run inside Linux containers and on Linux hosts (docker
+# entrypoints, HA stack entrypoints, installers, CI helpers). A checkout on
+# Windows with autocrlf would otherwise store CRLF blobs, and the container
+# would die with "/bin/sh^M: bad interpreter" or, with the exec bit lost on a
+# Windows push, "Permission denied" — force LF for every shell script so the
+# stored blobs and every checkout agree regardless of the platform.
+*.sh text eol=lf

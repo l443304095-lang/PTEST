@@ -1,10 +1,14 @@
 /**
  * Which providers answer and which NextAuth provider the SSO button starts,
- * on /login and on a tenant's /login/<slug> (issue #1289).
+ * on /login and on a tenant's /login/<slug> (issue #1289) — plus the failure
+ * handling: a failed start raises instead of silently doing nothing, and
+ * concurrent starts share one flow instead of racing on the rotating CSRF
+ * cookie (every /api/auth/csrf call rotates it, so two parallel sign-ins
+ * invalided each other's token and the browser never left the login page).
  */
 import { describe, expect, it } from 'vitest'
 
-import { providersEndpoint, ssoProviderId, startSso } from './loginProviders'
+import { providersEndpoint, ssoProviderId, SsoStartError, startSso } from './loginProviders'
 
 describe('providersEndpoint', () => {
   it('asks for the platform providers on /login', () => {
@@ -32,11 +36,10 @@ describe('ssoProviderId', () => {
 
 describe('startSso (issue #1289)', () => {
   function deps(url = 'https://idp.acme.example/auth?x=1') {
-    const calls: any = { signIn: [], fetch: [], navigate: [] }
+    const calls: any = { fetch: [], navigate: [] }
     return {
       calls,
       d: {
-        signIn: async (...args: unknown[]) => { calls.signIn.push(args) },
         getCsrfToken: async () => 'csrf-1',
         fetch: (async (input: string, init: any) => {
           calls.fetch.push([input, init])
@@ -47,31 +50,59 @@ describe('startSso (issue #1289)', () => {
     }
   }
 
-  it('starts the provider IdP through next-auth as before', async () => {
+  it('posts the provider IdP sign-in itself and follows the IdP URL', async () => {
     const { calls, d } = deps()
     await startSso('oidc', '/home', d)
-    expect(calls.signIn).toEqual([['oidc', { callbackUrl: '/home' }]])
-    expect(calls.fetch).toEqual([])
-  })
-
-  // The tenant IdP is not in the public provider list (it would enumerate the
-  // tenants), and next-auth's client signIn() refuses a provider it does not
-  // list: the sign-in request is posted directly instead.
-  it("posts a tenant IdP's sign-in itself and follows the IdP URL", async () => {
-    const { calls, d } = deps()
-    await startSso('oidc-t-acme', '/home', d)
-    expect(calls.signIn).toEqual([])
-    const [url, init] = calls.fetch[0]
-    expect(url).toBe('/api/auth/signin/oidc-t-acme')
+    const [got, init] = calls.fetch[0]
+    expect(got).toBe('/api/auth/signin/oidc')
     expect(init.method).toBe('POST')
     expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({ csrfToken: 'csrf-1', callbackUrl: '/home', json: 'true' })
     expect(calls.navigate).toEqual(['https://idp.acme.example/auth?x=1'])
   })
 
-  it('falls back to the callback URL when the answer carries none', async () => {
+  // The tenant IdP is not in the public provider list (it would enumerate the
+  // tenants), and next-auth's client signIn() refuses a provider it does not
+  // list: the sign-in request is posted directly instead. Both IdPs now take
+  // the same path, so a failure is reportable for either.
+  it("posts a tenant IdP's sign-in the same way, provider id encoded", async () => {
+    const { calls, d } = deps()
+    await startSso('oidc-t-acme', '/home', d)
+    expect(calls.fetch[0][0]).toBe('/api/auth/signin/oidc-t-acme')
+    expect(calls.navigate).toEqual(['https://idp.acme.example/auth?x=1'])
+  })
+
+  it('raises instead of navigating when the answer names no redirect URL', async () => {
     const { calls, d } = deps(undefined as any)
     d.fetch = async () => new Response('{}', { status: 200 })
-    await startSso('oidc-t-acme', '/home', d)
-    expect(calls.navigate).toEqual(['/home'])
+    await expect(startSso('oidc-t-acme', '/home', d)).rejects.toBeInstanceOf(SsoStartError)
+    expect(calls.navigate).toEqual([])
+  })
+
+  it('raises with the NextAuth code of an error redirect, without following it', async () => {
+    const { calls, d } = deps()
+    d.fetch = async () =>
+      new Response(JSON.stringify({ url: 'https://app.example.com/api/auth/error?error=Configuration' }), { status: 200 })
+    const err: unknown = await startSso('oidc-t-acme', '/home', d).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(SsoStartError)
+    expect((err as SsoStartError).code).toBe('Configuration')
+    expect(calls.navigate).toEqual([])
+  })
+
+  it('shares one flow across concurrent starts (no CSRF cookie race)', async () => {
+    const { calls, d } = deps()
+    const first = startSso('oidc', '/home', d)
+    const second = startSso('oidc', '/home', d)
+    expect(second).toBe(first)
+    await Promise.all([first, second])
+    expect(calls.fetch).toHaveLength(1)
+    expect(calls.navigate).toEqual(['https://idp.acme.example/auth?x=1'])
+  })
+
+  it('starts a fresh flow again once the previous one settled', async () => {
+    const { calls, d } = deps()
+    await startSso('oidc', '/home', d)
+    await startSso('oidc', '/home', d)
+    expect(calls.fetch).toHaveLength(2)
+    expect(calls.navigate).toHaveLength(2)
   })
 })
